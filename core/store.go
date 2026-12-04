@@ -204,6 +204,7 @@ type App struct {
 	scans    sync.Map
 	scanSlot chan struct{}
 	jobsMu   sync.Mutex
+	updating bool
 	jobs     map[string]*job
 	perms    map[string]*permission
 }

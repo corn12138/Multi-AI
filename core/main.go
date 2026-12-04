@@ -18,6 +18,13 @@ func (a *App) dispatch(m M) any {
 	kind := str(m["type"])
 	id := str(m["accountId"])
 	switch kind {
+	case "update.prepare":
+		a.jobsMu.Lock()
+		defer a.jobsMu.Unlock()
+		check(len(a.jobs) == 0, "任务正在运行，请在任务结束或暂停后安装更新")
+		// The scheduler can wake a waiting task between the readiness check and sidecar shutdown.
+		a.updating = true
+		return true
 	case "state":
 		p := a.rows("SELECT p.*,s.checked,s.issue AS syncIssue FROM projects p LEFT JOIN project_sync s ON s.projectId=p.id WHERE NOT EXISTS(SELECT 1 FROM project_visibility v WHERE v.projectId=p.id) ORDER BY p.created DESC,p.rowid DESC")
 		for _, r := range p {

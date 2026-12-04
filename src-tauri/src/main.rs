@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod updates;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -21,6 +22,12 @@ use tokio::sync::oneshot;
 
 type Reply = Result<Value, String>;
 type Waiters = Arc<Mutex<HashMap<u64, oneshot::Sender<Reply>>>>;
+struct CoreHost(Mutex<Arc<Core>>);
+impl CoreHost {
+    fn current(&self) -> Arc<Core> {
+        self.0.lock().unwrap().clone()
+    }
+}
 struct Core {
     input: Mutex<Option<ChildStdin>>,
     child: Mutex<Child>,
@@ -127,13 +134,16 @@ impl Core {
 async fn workbench(
     window: tauri::WebviewWindow,
     app: AppHandle,
-    core: State<'_, Core>,
+    core: State<'_, CoreHost>,
     mut action: Value,
 ) -> Reply {
     if window.label() != "main" {
         return Err("未知窗口".into());
     }
     let kind = action["type"].as_str().ok_or("无效操作")?;
+    if kind == "update.prepare" {
+        return Err("请通过软件更新入口安装".into());
+    }
     if matches!(
         kind,
         "project.open" | "account.profile" | "account.executable"
@@ -154,7 +164,7 @@ async fn workbench(
         };
         action["path"] = json!(path.into_path().map_err(|e| e.to_string())?);
     }
-    core.request(action).await
+    core.current().request(action).await
 }
 fn show(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
@@ -168,9 +178,15 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
-        .invoke_handler(tauri::generate_handler![workbench])
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::Pending::default())
+        .invoke_handler(tauri::generate_handler![
+            workbench,
+            updates::check_update,
+            updates::install_update
+        ])
         .setup(|app| {
-            app.manage(Core::start(app.handle())?);
+            app.manage(CoreHost(Mutex::new(Arc::new(Core::start(app.handle())?))));
             let open = MenuItem::with_id(app, "open", "打开 Multi-AI", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出工作台", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &quit])?;
@@ -212,7 +228,7 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("无法启动 Multi-AI")
         .run(|app, event| match event {
-            tauri::RunEvent::Exit => app.state::<Core>().stop(),
+            tauri::RunEvent::Exit => app.state::<CoreHost>().current().stop(),
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Reopen { .. } => show(app),
             _ => (),

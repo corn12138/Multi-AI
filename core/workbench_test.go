@@ -34,6 +34,23 @@ func projectTask(t *testing.T, a *App) (string, string, string) {
 	task := str(a.dispatch(M{"type": "task.create", "projectId": p, "title": "修复回归", "goal": "修复版本检查", "acceptance": "回归测试通过"}))
 	return dir, p, task
 }
+func TestUpdateQuiescence(t *testing.T) {
+	a := fixture(t)
+	_, _, id := projectTask(t, a)
+	a.jobsMu.Lock()
+	a.jobs[id] = &job{}
+	a.jobsMu.Unlock()
+	if err := try(func() { a.dispatch(M{"type": "update.prepare"}) }); err == nil || a.updating {
+		t.Fatal("an active executor must keep the update gate open for normal work")
+	}
+	a.jobsMu.Lock()
+	delete(a.jobs, id)
+	a.jobsMu.Unlock()
+	a.dispatch(M{"type": "update.prepare"})
+	if err := try(func() { a.start(id, "") }); err == nil || !strings.Contains(err.Error(), "更新") {
+		t.Fatal("a scheduler wake must not start work after update preparation")
+	}
+}
 func fake(t *testing.T, a *App, id string) {
 	t.Helper()
 	exe, e := os.Executable()

@@ -47,11 +47,13 @@ if (os === 'darwin')
     'swiftc',
     [
       '-O',
+      '-file-prefix-map',
+      root + '=workspace',
       '-target',
       (arch === 'arm64' ? 'arm64' : 'x86_64') + '-apple-macosx12.0',
-      path.join(root, 'platform/macos/Keychain.swift'),
+      'platform/macos/Keychain.swift',
       '-o',
       output('multi-ai-platform'),
     ],
-    { stdio: 'inherit' },
+    { cwd: root, stdio: 'inherit' },
   );

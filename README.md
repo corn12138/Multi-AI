@@ -4,7 +4,9 @@
 
 ## 打开工作台
 
-- 克隆源码后，按下方「开发与打包」的步骤启动桌面窗口。工作台会在本机安装目录和 PATH 中查找官方客户端，也可以在账号卡片内指定可执行文件。
+- 从 [GitHub Releases](https://github.com/corn12138/Multi-AI/releases/latest) 下载对应版本。Apple 芯片 Mac 解压 `.app.tar.gz` 并将应用拖入「应用程序」，Windows x64 运行 `-setup.exe`。macOS 当前使用临时签名，尚未公证。Windows 安装包尚未做 Authenticode 签名。
+- 从 0.3.1 起，工作台会在启动和每六小时检查稳定版。发现新版时，侧栏会显示可更新的版本号。点击「安装并重启」后会验证安装包签名和版本。正在执行的任务可先暂停或完成。0.3.0 用户需要手动安装一次。
+- 工作台会在本机安装目录和 PATH 中查找官方客户端，也可以在账号卡片内指定可执行文件。也可按下方「开发与打包」的步骤从源码启动。
 - 在「账号与额度」查看和管理连接。增加同一服务的第二个账号后，打开新卡片，在独立登录入口里完成官方授权。额度在启动、登录后和后台每五分钟刷新，也可以手动刷新。
 - 点击侧栏「本地项目」旁的加号选择目录。项目下会自动列出与该目录匹配的 Codex、Claude Code / Claude Desktop Code、Gemini CLI / Antigravity 以及 DeepSeek Harness 会话。项目页可以按标题或来源搜索，进入已归档列表，或点「同步对话」立即刷新。
 - 点项目旁的写作图标新建对话，或点已有标题查看历史并接续。Enter 发送，Shift+Enter 换行。使用对话设置可以重命名、置顶和归档。项目设置中可以修改显示名或从侧栏移除，再次选择同一目录可恢复记录。
@@ -58,6 +60,14 @@ pnpm test:desktop
 macOS 构建输出在 `src-tauri/target/release/bundle/macos/`。Windows 开发机执行 `pnpm package:windows`，在 `src-tauri/target/release/bundle/nsis/` 生成安装程序。Tauri 构建钩子按目标平台编译配套的 Go 核心。Mac 上的 `pnpm test:desktop` 在临时数据库上启动已打包应用，用辅助功能接口点击页面并核对持久化结果。
 
 `pnpm build:core` 编译当前平台的核心。`pnpm verify:live` 用本机数据库的临时副本核验连接，可在命令后指定账号 ID。默认报告列出服务、连接状态和可读额度窗口数量。加上 `--run` 会在临时项目调用真实模型并消耗额度；`--handoff` 用两个指定账号、真实回归测试和临时库中的模拟冷却核验交接。开发包面向本机试用，分发签名和公证需要发行方证书。
+
+## 发布稳定版
+
+1. 将 `package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json` 更新为同一个版本，在 `CHANGELOG.md` 添加对应版本的说明。运行 `cargo check --manifest-path src-tauri/Cargo.toml` 同步锁文件，再运行 `node scripts/release.mjs check`。
+2. 将改动提交并推送到主分支，在该提交创建并推送 `vX.Y.Z` 标签。GitHub Actions 会分别构建 macOS arm64 和 Windows x64 程序。Windows 的构建还会实际安装、启动窗口并检查本机数据库。
+3. 发布作业使用 Actions Secrets 中的 `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 为两个安装包签名，核对客户端内置公钥、版本和 GitHub 端的 SHA-256 后公开 Release。客户端从稳定版的 `latest.json` 获取对应平台的安装包。
+
+同一更新通道需要持续使用同一把签名密钥。维护者应备份加密私钥和密码。分叉仓库发布自己的版本时，需要配置自己的更新地址、公钥及发布仓库。[Tauri 更新签名说明](https://v2.tauri.app/plugin/updater/)
 
 ## 许可证
 

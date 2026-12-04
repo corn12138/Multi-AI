@@ -27,6 +27,7 @@ credentials.json
 workbench.lock
 *.pem
 *.key
+*.key.pub
 *.p12
 *.pfx
 .npmrc

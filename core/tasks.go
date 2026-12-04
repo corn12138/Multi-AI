@@ -113,6 +113,7 @@ func (a *App) begin(id, manual string, prepare func(queries) bool) {
 		return
 	}
 	check(a.ctx.Err() == nil, "工作台正在退出")
+	check(!a.updating, "工作台正在安装更新，请在重启后继续")
 	var t, p M
 	a.tx(func(q queries) {
 		if prepare != nil && !prepare(q) {

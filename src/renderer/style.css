@@ -193,6 +193,15 @@ aside {
   margin-left: auto;
   color: #9bae9e;
 }
+.update-entry {
+  margin: 5px 0;
+  font-size: 12px;
+}
+.release-notes {
+  white-space: pre-wrap;
+  max-height: 12rem;
+  overflow: auto;
+}
 .pulse {
   width: 8px;
   height: 8px;

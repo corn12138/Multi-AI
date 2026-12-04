@@ -23,6 +23,7 @@ import type { Account, Snapshot, Project, Task, Conversation } from '../shared/t
 import { AccountBadge, call, Empty, Mark, State, time, type Guard } from './ui';
 import { AccountForm, AddAccount, HistoryForm, NewTask, RouteForm } from './forms';
 import { TaskView } from './task';
+import { SoftwareUpdate } from './updates';
 import {
   sourceName,
   ProjectBranch,
@@ -369,6 +370,7 @@ function App() {
             </button>
           )}
         </div>
+        <SoftwareUpdate active={active} />
         <div className="sidebar-foot">
           <span className="pulse" />
           <span>本地调度器</span>

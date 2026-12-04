@@ -1,0 +1,102 @@
+name: Desktop release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            platform: macOS
+          - runner: windows-2022
+            target: x86_64-pc-windows-msvc
+            platform: Windows
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    name: Build and test ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+      - name: Check release version
+        run: node scripts/release.mjs check
+      - name: Install build tools
+        shell: bash
+        run: |
+          npm install --global pnpm@10.18.0
+          pnpm install --frozen-lockfile
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustup target add "${{ matrix.target }}"
+      - run: pnpm typecheck
+      - if: runner.os == 'macOS'
+        run: pnpm test
+      - if: runner.os == 'Windows'
+        run: go -C core test -buildvcs=false -run TestUpdateQuiescence ./...
+      - run: node scripts/release.mjs build ${{ matrix.target }}
+      - if: runner.os == 'Windows'
+        name: Install and start the packaged workbench
+        shell: pwsh
+        run: ./scripts/smoke-windows.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: bundle-${{ matrix.platform }}
+          path: release/${{ github.ref_name }}/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-stable
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Install signing tools
+        run: |
+          npm install --global pnpm@10.18.0
+          pnpm install --frozen-lockfile --ignore-scripts
+          sudo apt-get update -qq
+          sudo apt-get install -y minisign
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: bundle-*
+          path: release/${{ github.ref_name }}
+          merge-multiple: true
+      - name: Sign versioned packages
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          for file in "release/$GITHUB_REF_NAME/"*.app.tar.gz "release/$GITHUB_REF_NAME/"*-setup.exe; do
+            pnpm exec tauri signer sign --app-version "${GITHUB_REF_NAME#v}" "$file" > /dev/null
+          done
+      - name: Verify signatures and assemble update feed
+        run: node scripts/release.mjs manifest
+      - name: Publish verified assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release.mjs publish
