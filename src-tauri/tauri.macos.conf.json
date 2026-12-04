@@ -1,0 +1,25 @@
+{
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Multi-AI",
+        "width": 1370,
+        "height": 880,
+        "minWidth": 950,
+        "minHeight": 640,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true
+      }
+    ]
+  },
+  "bundle": {
+    "externalBin": [
+      "binaries/multi-ai-core",
+      "binaries/multi-ai-platform"
+    ],
+    "macOS": {
+      "signingIdentity": "-"
+    }
+  }
+}

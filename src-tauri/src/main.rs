@@ -1,0 +1,220 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    io::{BufRead, BufReader, Write},
+    path::PathBuf,
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+};
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Emitter, Manager, State,
+};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_notification::NotificationExt;
+use tokio::sync::oneshot;
+
+type Reply = Result<Value, String>;
+type Waiters = Arc<Mutex<HashMap<u64, oneshot::Sender<Reply>>>>;
+struct Core {
+    input: Mutex<Option<ChildStdin>>,
+    child: Mutex<Child>,
+    waiters: Waiters,
+    seq: AtomicU64,
+}
+fn core_path() -> Result<PathBuf, std::io::Error> {
+    let exe = std::env::current_exe()?;
+    let name = format!("multi-ai-core{}", std::env::consts::EXE_SUFFIX);
+    let next = exe.with_file_name(name);
+    if next.is_file() {
+        return Ok(next);
+    }
+    #[cfg(debug_assertions)]
+    {
+        return Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("binaries")
+            .join(format!(
+                "multi-ai-core-{}{}",
+                env!("MULTI_AI_TARGET"),
+                std::env::consts::EXE_SUFFIX
+            )));
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        Ok(next)
+    }
+}
+impl Core {
+    fn start(app: &AppHandle) -> std::io::Result<Self> {
+        let mut cmd = Command::new(core_path()?);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()?;
+        let input = child.stdin.take();
+        let output = child.stdout.take().unwrap();
+        let waiters: Waiters = Default::default();
+        let pending = Arc::clone(&waiters);
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(output).lines().map_while(Result::ok) {
+                let Ok(msg) = serde_json::from_str::<Value>(&line) else {
+                    continue;
+                };
+                if let Some(id) = msg["id"].as_u64() {
+                    if let Some(reply) = pending.lock().unwrap().remove(&id) {
+                        let value = match msg["error"].as_str() {
+                            Some(err) => Err(err.to_owned()),
+                            None => Ok(msg["result"].clone()),
+                        };
+                        let _ = reply.send(value);
+                    }
+                } else if msg["event"] == "changed" {
+                    let _ = handle.emit("workbench-changed", ());
+                } else if msg["event"] == "notification" {
+                    if let Some(body) = msg["body"].as_str() {
+                        let _ = handle
+                            .notification()
+                            .builder()
+                            .title("Multi-AI")
+                            .body(body)
+                            .show();
+                    }
+                }
+            }
+            pending.lock().unwrap().clear();
+            let _ = handle.emit("workbench-changed", ());
+        });
+        Ok(Self {
+            input: Mutex::new(input),
+            child: Mutex::new(child),
+            waiters,
+            seq: AtomicU64::new(1),
+        })
+    }
+    async fn request(&self, action: Value) -> Reply {
+        let id = self.seq.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut guard = self.input.lock().unwrap();
+            let input = guard.as_mut().ok_or("本地调度器已经关闭")?;
+            self.waiters.lock().unwrap().insert(id, tx);
+            if writeln!(input, "{}", json!({"id":id,"action":action})).is_err() {
+                self.waiters.lock().unwrap().remove(&id);
+                return Err("本地调度器连接已关闭".into());
+            }
+        }
+        rx.await
+            .map_err(|_| "本地调度器意外退出，请重新打开工作台".to_owned())?
+    }
+    fn stop(&self) {
+        self.input.lock().unwrap().take();
+        let _ = self.child.lock().unwrap().wait();
+    }
+}
+#[tauri::command]
+async fn workbench(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    core: State<'_, Core>,
+    mut action: Value,
+) -> Reply {
+    if window.label() != "main" {
+        return Err("未知窗口".into());
+    }
+    let kind = action["type"].as_str().ok_or("无效操作")?;
+    if matches!(
+        kind,
+        "project.open" | "account.profile" | "account.executable"
+    ) {
+        let file = kind == "account.executable";
+        let picked = tauri::async_runtime::spawn_blocking(move || {
+            let dialog = app.dialog().file().set_parent(&window);
+            if file {
+                dialog.set_title("选择官方执行器").blocking_pick_file()
+            } else {
+                dialog.set_title("选择目录").blocking_pick_folder()
+            }
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        let Some(path) = picked else {
+            return Ok(Value::Null);
+        };
+        action["path"] = json!(path.into_path().map_err(|e| e.to_string())?);
+    }
+    core.request(action).await
+}
+fn show(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .invoke_handler(tauri::generate_handler![workbench])
+        .setup(|app| {
+            app.manage(Core::start(app.handle())?);
+            let open = MenuItem::with_id(app, "open", "打开 Multi-AI", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "退出工作台", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open, &quit])?;
+            #[cfg(target_os = "macos")]
+            let tray = TrayIconBuilder::new().icon_templated(tauri::image::Image::from_bytes(
+                include_bytes!("../icons/tray.png"),
+            )?);
+            #[cfg(not(target_os = "macos"))]
+            let tray = TrayIconBuilder::new().icon(app.default_window_icon().unwrap().clone());
+            tray.menu(&menu)
+                .tooltip("Multi-AI")
+                .show_menu_on_left_click(false)
+                .on_tray_icon_event(|tray, event| {
+                    if matches!(
+                        event,
+                        TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        }
+                    ) {
+                        show(tray.app_handle());
+                    }
+                })
+                .on_menu_event(|app, e| match e.id().as_ref() {
+                    "open" => show(app),
+                    "quit" => app.exit(0),
+                    _ => (),
+                })
+                .build(app)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("无法启动 Multi-AI")
+        .run(|app, event| match event {
+            tauri::RunEvent::Exit => app.state::<Core>().stop(),
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => show(app),
+            _ => (),
+        });
+}
