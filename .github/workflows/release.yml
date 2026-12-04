@@ -2,6 +2,14 @@ name: Desktop release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing stable version tag to publish
+        type: string
+        required: true
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 permissions:
   contents: read
 
@@ -23,6 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -32,7 +41,10 @@ jobs:
           go-version-file: core/go.mod
           cache-dependency-path: core/go.sum
       - name: Check release version
-        run: node scripts/release.mjs check
+        shell: bash
+        run: |
+          test "$RELEASE_TAG" = "v$(node -p "require('./package.json').version")"
+          node scripts/release.mjs check
       - name: Install build tools
         shell: bash
         run: |
@@ -54,7 +66,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: bundle-${{ matrix.platform }}
-          path: release/${{ github.ref_name }}/*
+          path: release/${{ env.RELEASE_TAG }}/*
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
@@ -71,6 +83,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -84,15 +97,15 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: bundle-*
-          path: release/${{ github.ref_name }}
+          path: release/${{ env.RELEASE_TAG }}
           merge-multiple: true
       - name: Sign versioned packages
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          for file in "release/$GITHUB_REF_NAME/"*.app.tar.gz "release/$GITHUB_REF_NAME/"*-setup.exe; do
-            pnpm exec tauri signer sign --app-version "${GITHUB_REF_NAME#v}" "$file" > /dev/null
+          for file in "release/$RELEASE_TAG/"*.app.tar.gz "release/$RELEASE_TAG/"*-setup.exe; do
+            pnpm exec tauri signer sign --app-version "${RELEASE_TAG#v}" "$file" > /dev/null
           done
       - name: Verify signatures and assemble update feed
         run: node scripts/release.mjs manifest

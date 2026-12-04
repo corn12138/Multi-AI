@@ -64,7 +64,7 @@ macOS 构建输出在 `src-tauri/target/release/bundle/macos/`。Windows 开发�
 ## 发布稳定版
 
 1. 将 `package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json` 更新为同一个版本，在 `CHANGELOG.md` 添加对应版本的说明。运行 `cargo check --manifest-path src-tauri/Cargo.toml` 同步锁文件，再运行 `node scripts/release.mjs check`。
-2. 将改动提交并推送到主分支，在该提交创建并推送 `vX.Y.Z` 标签。GitHub Actions 会分别构建 macOS arm64 和 Windows x64 程序。Windows 的构建还会实际安装、启动窗口并检查本机数据库。
+2. 将改动提交并推送到主分支，在该提交创建并推送 `vX.Y.Z` 标签。也可从 Actions 的「Desktop release」手动选择已有的稳定版标签发布。GitHub Actions 会分别构建 macOS arm64 和 Windows x64 程序。Windows 的构建还会实际安装、启动窗口并检查本机数据库。
 3. 发布作业使用 Actions Secrets 中的 `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 为两个安装包签名，核对客户端内置公钥、版本和 GitHub 端的 SHA-256 后公开 Release。客户端从稳定版的 `latest.json` 获取对应平台的安装包。
 
 同一更新通道需要持续使用同一把签名密钥。维护者应备份加密私钥和密码。分叉仓库发布自己的版本时，需要配置自己的更新地址、公钥及发布仓库。[Tauri 更新签名说明](https://v2.tauri.app/plugin/updater/)
