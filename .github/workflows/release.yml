@@ -32,6 +32,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -43,8 +44,10 @@ jobs:
       - name: Check release version
         shell: bash
         run: |
+          # A manual release builds the tag with the packaging checks from the workflow revision.
+          git show "$GITHUB_WORKFLOW_SHA:scripts/release.mjs" > "$RUNNER_TEMP/release.mjs"
           test "$RELEASE_TAG" = "v$(node -p "require('./package.json').version")"
-          node scripts/release.mjs check
+          node "$RUNNER_TEMP/release.mjs" check
       - name: Install build tools
         shell: bash
         run: |
@@ -58,7 +61,9 @@ jobs:
         run: pnpm test
       - if: runner.os == 'Windows'
         run: go -C core test -buildvcs=false -run TestUpdateQuiescence ./...
-      - run: node scripts/release.mjs build ${{ matrix.target }}
+      - name: Build desktop bundle
+        shell: bash
+        run: node "$RUNNER_TEMP/release.mjs" build ${{ matrix.target }}
       - if: runner.os == 'Windows'
         name: Install and start the packaged workbench
         shell: pwsh
@@ -84,12 +89,14 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
       - name: Install signing tools
         run: |
+          git show "$GITHUB_WORKFLOW_SHA:scripts/release.mjs" > "$RUNNER_TEMP/release.mjs"
           npm install --global pnpm@10.18.0
           pnpm install --frozen-lockfile --ignore-scripts
           sudo apt-get update -qq
@@ -108,8 +115,8 @@ jobs:
             pnpm exec tauri signer sign --app-version "${RELEASE_TAG#v}" "$file" > /dev/null
           done
       - name: Verify signatures and assemble update feed
-        run: node scripts/release.mjs manifest
+        run: node "$RUNNER_TEMP/release.mjs" manifest
       - name: Publish verified assets
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/release.mjs publish
+        run: node "$RUNNER_TEMP/release.mjs" publish

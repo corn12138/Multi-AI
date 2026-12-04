@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
+const root = process.env.GITHUB_WORKSPACE || fileURLToPath(new URL('../', import.meta.url));
 process.chdir(root);
 const config = JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json'));
 const version = config.version;
@@ -70,7 +70,7 @@ function build(target) {
     run('codesign', ['--verify', '--deep', '--strict', app]);
     for (const bin of ['multi-ai', 'multi-ai-core', 'multi-ai-platform']) {
       const file = path.join(app, 'Contents/MacOS', bin);
-      run('lipo', ['-verify_arch', 'arm64', file]);
+      run('lipo', [file, '-verify_arch', 'arm64']);
       checkPaths(file);
     }
     // Omit filesystem owner names, extended attributes and resource forks from public archives.
