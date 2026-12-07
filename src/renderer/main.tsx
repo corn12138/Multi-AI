@@ -17,12 +17,14 @@ import {
   History,
   PanelLeft,
   MessageSquare,
+  Blocks,
   X,
 } from 'lucide-react';
 import type { Account, Snapshot, Project, Task, Conversation } from '../shared/types';
 import { AccountBadge, call, Empty, Mark, State, time, type Guard } from './ui';
 import { AccountForm, AddAccount, HistoryForm, NewTask, RouteForm } from './forms';
 import { TaskView } from './task';
+import { PluginsView } from './plugins';
 import { SoftwareUpdate } from './updates';
 import {
   sourceName,
@@ -35,7 +37,7 @@ import {
 import './style.css';
 import './conversations.css';
 type Page = {
-  view: 'home' | 'accounts' | 'project' | 'task' | 'chat';
+  view: 'home' | 'accounts' | 'plugins' | 'project' | 'task' | 'chat';
   project?: string;
   task?: string;
   chat?: string;
@@ -72,7 +74,12 @@ function AccountCard({ a, open }: { a: Account; open: () => void }) {
     windows.length > 1
       ? windows.reduce((min, x) => ((x.remaining ?? 100) < (min.remaining ?? 100) ? x : min))
       : a.buckets[0];
-  let quota = '额度待观测';
+  let quota =
+    a.provider === 'gateway'
+      ? a.state === 'ready'
+        ? '模型 · ' + (a.model || '已就绪')
+        : '连接待核对'
+      : '额度待观测';
   if (b) {
     if (windows.length > 1)
       quota = '剩余 ' + windows.map((w) => w.label + ' ' + (w.remaining ?? '—') + '%').join(' · ');
@@ -105,6 +112,10 @@ function AccountCard({ a, open }: { a: Account; open: () => void }) {
             gemini: 'Antigravity 订阅',
             claude: a.quotaSource === 'claude-desktop' ? 'Claude Desktop 订阅' : 'Claude 订阅',
             deepseek: a.connection === 'native' ? '本机 DeepSeek Harness' : '开放平台 API',
+            gateway: a.baseUrl
+              ? a.baseUrl.replace(/^https?:\/\//, '').replace(/#$/, '') +
+                (a.model ? ' · ' + a.model : '')
+              : '第三方 / 自定义模型 API',
           }[a.provider]}
       </small>
       <div className={'meter ' + (!b || b.unit !== '%' ? 'no-sample' : '')}>
@@ -189,6 +200,19 @@ function App() {
       off();
     };
   }, [reload]);
+  const accountRows = data?.accounts;
+  useEffect(() => {
+    const nextReset = accountRows?.reduce<number | null>((earliest, a) => {
+      if (!a.cooling || !a.cooldownUntil) return earliest;
+      return Math.min(earliest ?? a.cooldownUntil, a.cooldownUntil);
+    }, null);
+    if (!nextReset) return;
+    const timer = window.setTimeout(
+      () => void reload().catch((e) => setError(String(e))),
+      Math.min(2_147_483_647, Math.max(0, nextReset - Date.now()) + 1),
+    );
+    return () => clearTimeout(timer);
+  }, [accountRows, reload]);
   const go = (next: Page) => {
     setPage(next);
     setPop(null);
@@ -341,6 +365,13 @@ function App() {
           <WalletCards />
           账号与额度<span className="nav-count">{data.accounts.length}</span>
         </button>
+        <button
+          className={'nav ' + (view === 'plugins' ? 'active' : '')}
+          onClick={() => go({ view: 'plugins', project: page.project })}
+        >
+          <Blocks />
+          插件与技能
+        </button>
         <div className="nav-label projects-label">
           <span>本地项目</span>
           <button aria-label="添加本地项目" onClick={openFolder}>
@@ -388,7 +419,13 @@ function App() {
                 go({ view: 'project', project: project.id });
             }}
           >
-            {view === 'home' ? '总览' : view === 'accounts' ? '账号与额度' : project?.name}
+            {view === 'home'
+              ? '总览'
+              : view === 'accounts'
+              ? '账号与额度'
+              : view === 'plugins'
+              ? '插件与技能'
+              : project?.name}
           </button>
           {view === 'chat' && (
             <>
@@ -532,6 +569,13 @@ function App() {
               </p>
               {accounts}
             </>
+          ) : view === 'plugins' ? (
+            <PluginsView
+              projects={data.projects}
+              activeProjectId={page.project}
+              tick={tick}
+              guard={guard}
+            />
           ) : view === 'project' && project ? (
             <ProjectChats
               key={project.id}
@@ -576,6 +620,7 @@ function App() {
               project={project}
               accounts={data.accounts}
               permissions={data.approvals.filter((p) => p.taskId === chat.taskId)}
+              tick={tick}
               guard={guard}
               manage={() => setPop({ type: 'chat-options', id: chat.id })}
               route={() => setPop({ type: 'route', id: project.id })}
@@ -626,24 +671,32 @@ function App() {
         <AccountForm
           key={aPop.id}
           account={aPop}
+          presets={data.presets || []}
           close={() => setPop(null)}
           onChange={() => void reload()}
+          onSelectAccount={async (nextId) => {
+            await reload();
+            setPop({ type: 'account', id: nextId });
+          }}
           projectCount={data.projects.filter((p) => p.route.includes(aPop.id)).length}
         />
       )}
       {pop?.type === 'add-account' && (
         <AddAccount
           accounts={data.accounts}
+          presets={data.presets || []}
+          projectCount={data.projects.length}
           close={() => setPop(null)}
-          created={async (id) => {
+          created={async (id, openSettings) => {
             await reload();
-            setPop({ type: 'account', id });
+            if (openSettings) setPop({ type: 'account', id });
+            else setPop(null);
           }}
         />
       )}
       {pop?.type === 'history' && pPop && <HistoryForm p={pPop} close={() => setPop(null)} />}
       {pop?.type === 'route' && pPop && (
-        <RouteForm p={pPop} accounts={data.accounts} close={() => setPop(null)} />
+        <RouteForm p={pPop} accounts={data.accounts} saved={reload} close={() => setPop(null)} />
       )}
       {pop?.type === 'create' && pPop && (
         <NewTask

@@ -10,8 +10,11 @@
 | 两个登录同时进行 | 每次 Google 授权生成自己的 session ID、state 和 PKCE verifier。回调按 session ID 找回请求并比较 state，成功后删除这次授权会话。[创建会话](https://github.com/Wei-Shaw/sub2api/blob/874e1b337a0d3b2c9c476454909cec1df119e8a7/backend/internal/service/gemini_oauth_service.go#L99-L149) · [回调核对](https://github.com/Wei-Shaw/sub2api/blob/874e1b337a0d3b2c9c476454909cec1df119e8a7/backend/internal/service/gemini_oauth_service.go#L449-L461) | 由各自的官方客户端完成 OAuth。新增的同服务身份在自己的登录目录启动。浏览器账号选择器中选定的身份由该卡片再次核对。 |
 | 刷新额度 | 按账号 ID 查用量，同账号并发请求合并。Antigravity 的缓存还检查凭据摘要。[通用用量入口](https://github.com/Wei-Shaw/sub2api/blob/874e1b337a0d3b2c9c476454909cec1df119e8a7/backend/internal/service/account_usage_service.go#L550-L569) · [Antigravity 缓存](https://github.com/Wei-Shaw/sub2api/blob/874e1b337a0d3b2c9c476454909cec1df119e8a7/backend/internal/service/account_usage_service.go#L1163-L1228) | 每张卡合并进行中的刷新，记录采样来源和时间。身份变化时丢弃尚未归属的响应，旧余额按上次记录展示。 |
 | 执行与继续任务 | 调度器核对候选账号的资格、申请该账号的并发名额，并将会话绑定到选定 ID。[调度器](https://github.com/Wei-Shaw/sub2api/blob/874e1b337a0d3b2c9c476454909cec1df119e8a7/backend/internal/service/openai_account_scheduler.go#L1264-L1314) | 项目接手顺序和每次运行记录都保存账号 ID。同账号可以继续原生会话，跨账号通过项目检查点交接。 |
+| 多个项目遇到同一账号耗尽 | 账号本身保存限流重置时间，选中候选后会再核对可调度状态。[账号状态](https://github.com/Wei-Shaw/sub2api/blob/874e1b337a0d3b2c9c476454909cec1df119e8a7/backend/internal/service/account.go#L213-L234) | 明确耗尽后按账号 ID 保存冷却。提交运行记录时再次核对项目顺序、付费授权、身份和冷却。临时拥塞记录在当前任务，重试继续使用原账号。 |
 
 Sub2API 在网关内管理上游账号。这款桌面工具调用本机官方客户端，因此隔离落在客户端的登录目录和启动环境。多个账号仍能访问用户为任务选定的项目目录。此处的隔离范围是账号配置和会话归属。
+
+同一卡片改绑登录或更换独立目录后，接续会使用工作台检查点。升级前已有运行缺少可核对的登录标记，首次接续也使用检查点。可核对的新运行可以继续原生会话。
 
 ## 四家的实际数据
 

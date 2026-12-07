@@ -10,8 +10,14 @@ import {
   RotateCcw,
   ShieldCheck,
 } from 'lucide-react';
-import type { Account, Entry, Permission, Task, TaskDetail } from '../shared/types';
+import type { Account, AttachmentItem, Entry, Permission, Task, TaskDetail } from '../shared/types';
 import { call, Empty, State, time, type Guard } from './ui';
+import {
+  AttachmentPickerButton,
+  ComposerAttachmentStrip,
+  MessageAttachments,
+  useAttachmentDropZone,
+} from './attachments';
 const kinds: Record<Entry['kind'], string> = {
   request: '开发目标',
   note: '补充说明',
@@ -39,6 +45,8 @@ export function TaskView({
   const [detail, setDetail] = useState<TaskDetail | null>(null),
     [tab, setTab] = useState<'log' | 'diff' | 'info'>('log'),
     [feedback, setFeedback] = useState(''),
+    [attachments, setAttachments] = useState<AttachmentItem[]>([]),
+    [attachError, setAttachError] = useState(''),
     [loadError, setLoadError] = useState('');
   const desktop = accounts.find(
     (a) =>
@@ -72,20 +80,41 @@ export function TaskView({
   }, [task.id, task.state, tick]);
   const cmd = (type: 'task.pause' | 'task.start' | 'task.accept') =>
     guard(() => call({ type, taskId: task.id }));
+  const external = task.state === 'desktop';
+  const repoReview = task.state === 'review' || task.state === 'done',
+    ack =
+      task.state === 'attention' && (task.reason.includes('核对') || !!detail?.unresolved.length);
+  const allowAttach = !external && !ack;
+  const dz = useAttachmentDropZone(
+    attachments,
+    (added) => {
+      setAttachError('');
+      setAttachments((prev) => {
+        const seen = new Set(prev.map((x) => x.id));
+        return [...prev, ...added.filter((x) => !seen.has(x.id))];
+      });
+    },
+    setAttachError,
+    !allowAttach,
+  );
   const send = (type: 'task.revise' | 'task.note' | 'task.reconcile') =>
     guard(async () => {
-      await call({ type, taskId: task.id, text: feedback });
+      const ids = allowAttach ? attachments.map((a) => a.id) : [];
+      await call({
+        type,
+        taskId: task.id,
+        text: feedback,
+        attachments: ids.length ? ids : undefined,
+      });
       setFeedback('');
+      setAttachments([]);
+      setAttachError('');
     });
-  const external = task.state === 'desktop';
   const handback = (complete: boolean) =>
     guard(async () => {
       await call({ type: 'task.desktopReturn', taskId: task.id, text: feedback, complete });
       setFeedback('');
     });
-  const repoReview = task.state === 'review' || task.state === 'done',
-    ack =
-      task.state === 'attention' && (task.reason.includes('核对') || !!detail?.unresolved.length);
   return (
     <>
       <header className="page-heading">
@@ -195,6 +224,7 @@ export function TaskView({
                     {run && <small>{acct?.label || run.accountLabel}</small>}
                     <time>{time(e.at, true)}</time>
                   </div>
+                  <MessageAttachments items={e.attachments} />
                   {e.text.length > 650 || e.kind === 'handoff' ? (
                     <details>
                       <summary>{e.text.split('\n')[0].slice(0, 100) || '展开记录'}</summary>
@@ -256,13 +286,15 @@ export function TaskView({
         </div>
       ) : null}
       <form
-        className="surface section composer"
+        className={'surface section composer' + (dz.dragging ? ' dragging' : '')}
+        {...(allowAttach ? dz.dropProps : {})}
         onSubmit={(e) => {
           e.preventDefault();
           if (external) handback(true);
           else send(ack ? 'task.reconcile' : repoReview ? 'task.revise' : 'task.note');
         }}
       >
+        {dz.dragging && <div className="drop-hint">松开以添加图片或文件</div>}
         <label>
           {external
             ? '桌面执行结果和测试记录'
@@ -271,35 +303,63 @@ export function TaskView({
             : repoReview
             ? '验收反馈'
             : '补充任务说明'}
+          {allowAttach && (
+            <ComposerAttachmentStrip
+              items={attachments}
+              onRemove={(id) => setAttachments((prev) => prev.filter((x) => x.id !== id))}
+            />
+          )}
           <textarea
             rows={2}
             value={feedback}
+            onPaste={allowAttach ? dz.onPaste : undefined}
             onChange={(e) => setFeedback(e.target.value)}
             placeholder={
               ack
                 ? '记录你在文件、进程或外部系统中核实的结果'
                 : repoReview
-                ? '填写需要返工的内容'
-                : '记录决定、补充约束或下一步要求'
+                ? '填写需要返工的内容（可直接粘贴截图或文件）'
+                : '记录决定、补充约束或下一步要求（支持粘贴图片与文件）'
             }
           />
         </label>
-        <div className="actions end">
-          {external && (
-            <button type="button" disabled={!feedback.trim()} onClick={() => handback(false)}>
-              已停止，交回工作台
-            </button>
+        {attachError && (
+          <p role="alert" className="error">
+            {attachError}
+          </p>
+        )}
+        <div className="actions task-composer-foot">
+          {allowAttach ? (
+            <AttachmentPickerButton
+              staging={dz.staging}
+              openPicker={() => void dz.openPicker()}
+              fileInputRef={dz.fileInputRef}
+              onFilesSelected={(files) => void dz.ingestFiles(files)}
+            />
+          ) : (
+            <span />
           )}
-          <button disabled={!feedback.trim()}>
-            {repoReview ? <RotateCcw size={15} /> : <MessageSquarePlus size={15} />}{' '}
-            {external
-              ? '回传并验收'
-              : ack
-              ? '保存核对结果'
-              : repoReview
-              ? '打回并继续'
-              : '保存补充'}
-          </button>
+          <div className="actions end">
+            {external && (
+              <button type="button" disabled={!feedback.trim()} onClick={() => handback(false)}>
+                已停止，交回工作台
+              </button>
+            )}
+            <button
+              disabled={
+                dz.staging || (!feedback.trim() && (!allowAttach || attachments.length === 0))
+              }
+            >
+              {repoReview ? <RotateCcw size={15} /> : <MessageSquarePlus size={15} />}{' '}
+              {external
+                ? '回传并验收'
+                : ack
+                ? '保存核对结果'
+                : repoReview
+                ? '打回并继续'
+                : '保存补充'}
+            </button>
+          </div>
         </div>
       </form>
     </>

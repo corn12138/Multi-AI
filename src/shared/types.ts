@@ -1,9 +1,22 @@
-export const providers = ['codex', 'claude', 'gemini', 'deepseek'] as const;
+export const providers = ['codex', 'claude', 'gemini', 'deepseek', 'gateway'] as const;
 export type Provider = (typeof providers)[number];
+export type WireProtocol = 'openai-chat' | 'openai-responses' | 'anthropic' | 'gemini';
+export type GatewayMode = '' | 'preset' | 'custom';
+export type RuntimeMode = 'builtin' | 'cli';
+export interface GatewayPreset {
+  id: string;
+  name: string;
+  baseUrl: string;
+  wireProtocol: WireProtocol;
+  envHint?: string;
+  allowEmptyKey?: boolean;
+  defaultModels?: string[];
+}
 export type AccountState =
   | 'unknown'
   | 'ready'
   | 'login'
+  | 'mismatch'
   | 'missing'
   | 'offline'
   | 'desktop'
@@ -49,8 +62,26 @@ export interface Account {
   localProfile: boolean;
   desktopOrg: string;
   nativeSubject: string;
-  quotaSource: '' | 'claude-desktop' | 'claude-code' | 'harness';
+  quotaSource: '' | 'claude-desktop' | 'claude-code' | 'harness' | string;
   quotaStale: boolean;
+  cooling: boolean;
+  cooldownUntil: number | null;
+  gatewayMode: GatewayMode;
+  presetId: string;
+  baseUrl: string;
+  wireProtocol: '' | WireProtocol;
+  model: string;
+  modelCatalog: string[];
+  runtimeMode: RuntimeMode;
+  allowEmptyKey: boolean;
+  hasKey: boolean;
+  customHeaders: string;
+}
+export interface GatewayTestResult {
+  latencyMs: number;
+  endpoint: string;
+  model: string;
+  reply: string;
 }
 export interface DesktopUsageOption {
   key: string;
@@ -63,11 +94,16 @@ export interface Project {
   path: string;
   root: string;
   route: string[];
+  preview: RoutePreview;
   created: number;
   syncing: boolean;
   checked: number | null;
   syncIssue: string | null;
 }
+export type RoutePreview =
+  | { mode: 'empty' }
+  | { mode: 'waiting'; reason: string; wake?: number }
+  | { mode: 'auto' | 'verify' | 'desktop'; accountId: string; account: string; reason: string };
 export interface Conversation {
   id: string;
   projectId: string;
@@ -81,16 +117,78 @@ export interface Conversation {
   taskId: string | null;
   state: TaskState | null;
   reason: string | null;
+  wake: number | null;
 }
 export interface MessageCursor {
   at: number;
   origin: number;
   pos: number;
 }
+export interface PluginSkillItem {
+  name: string;
+  description: string;
+  path: string;
+}
+export interface PluginCommandItem {
+  slash: string;
+  name: string;
+  description: string;
+  path: string;
+  ecosystem: string;
+  pluginName: string;
+}
+export interface PluginRuleItem {
+  name: string;
+  trigger: string;
+  path: string;
+}
+export interface PluginMCPItem {
+  name: string;
+  transport: 'stdio' | 'http';
+  target: string;
+  envKeys?: string[];
+}
+export type PluginEcosystem = 'codex' | 'claude' | 'gemini' | 'agents' | 'workspace' | 'custom';
+export interface PluginBundle {
+  key: string;
+  name: string;
+  displayName: string;
+  description: string;
+  version?: string;
+  ecosystem: PluginEcosystem;
+  kind: 'plugin' | 'skill' | 'mcp' | 'commands';
+  rootPath: string;
+  removable: boolean;
+  enabled: boolean;
+  defaultDisabled?: boolean;
+  skills?: PluginSkillItem[];
+  commands?: PluginCommandItem[];
+  rules?: PluginRuleItem[];
+  mcpServers?: PluginMCPItem[];
+}
+export interface SlashSuggestion {
+  slash: string;
+  kind: 'command' | 'skill';
+  ecosystem: string;
+  description: string;
+}
+export interface PluginListResponse {
+  bundles: PluginBundle[];
+  slashes: SlashSuggestion[];
+}
+export interface AttachmentItem {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  kind: 'image' | 'pdf' | 'text' | 'binary';
+  previewUrl?: string;
+}
 export interface ChatMessage extends MessageCursor {
-  role: 'user' | 'assistant' | 'note';
+  role: 'user' | 'assistant' | 'note' | 'handoff';
   text: string;
   account: string;
+  attachments?: AttachmentItem[];
 }
 export interface MessagePage {
   messages: ChatMessage[];
@@ -127,6 +225,7 @@ export interface Entry {
   text: string;
   ref: string;
   at: number;
+  attachments?: AttachmentItem[];
 }
 export interface HistoryItem {
   key: string;
@@ -148,6 +247,7 @@ export interface Permission {
 }
 export interface Snapshot {
   accounts: Account[];
+  presets: GatewayPreset[];
   projects: Project[];
   conversations: Conversation[];
   tasks: Task[];
@@ -168,19 +268,98 @@ export type Action =
   | { type: 'project.sync' | 'project.hide' | 'chat.create'; projectId: string }
   | { type: 'project.rename'; projectId: string; title: string }
   | { type: 'chat.messages'; chatId: string; before?: MessageCursor }
-  | { type: 'chat.send'; chatId: string; requestId: string; text: string }
+  | { type: 'chat.send'; chatId: string; requestId: string; text: string; attachments?: string[] }
   | { type: 'chat.rename'; chatId: string; title: string }
   | { type: 'chat.pin' | 'chat.archive'; chatId: string; value: boolean }
   | { type: 'project.route'; projectId: string; route: string[] }
   | { type: 'history.list'; projectId: string }
   | { type: 'history.import'; projectId: string; keys: string[] }
-  | { type: 'task.create'; projectId: string; title: string; goal: string; acceptance: string }
+  | {
+      type: 'task.create';
+      projectId: string;
+      title: string;
+      goal: string;
+      acceptance: string;
+      attachments?: string[];
+    }
   | { type: 'task.detail' | 'task.start' | 'task.pause' | 'task.accept'; taskId: string }
-  | { type: 'task.revise' | 'task.note' | 'task.reconcile'; taskId: string; text: string }
+  | {
+      type: 'task.revise' | 'task.note' | 'task.reconcile';
+      taskId: string;
+      text: string;
+      attachments?: string[];
+    }
+  | { type: 'attachment.stage'; name: string; mime: string; data: string }
+  | { type: 'attachment.pick' }
+  | { type: 'attachment.get'; attachmentId: string }
+  | { type: 'plugin.list'; projectId?: string }
+  | { type: 'plugin.toggle'; pluginKey: string; enabled: boolean }
+  | { type: 'plugin.import' }
+  | { type: 'plugin.removeRoot'; path: string }
   | { type: 'task.desktop'; taskId: string; accountId?: string }
   | { type: 'task.desktopReturn'; taskId: string; text: string; complete: boolean }
   | { type: 'account.openDesktop'; accountId: string }
-  | { type: 'account.add'; provider: Provider; label: string; connection: 'native' | 'api' }
+  | {
+      type: 'account.add';
+      provider: Provider;
+      label: string;
+      connection: 'native' | 'api';
+      gatewayMode?: 'preset' | 'custom';
+      presetId?: string;
+      baseUrl?: string;
+      wireProtocol?: WireProtocol;
+      model?: string;
+      modelCatalog?: string[];
+      runtimeMode?: RuntimeMode;
+      allowEmptyKey?: boolean;
+      customHeaders?: string;
+      joinProjects?: '' | 'append' | 'prepend';
+      key?: string;
+    }
+  | {
+      type: 'account.gateway';
+      accountId: string;
+      gatewayMode: 'preset' | 'custom';
+      presetId: string;
+      baseUrl: string;
+      wireProtocol: WireProtocol;
+      model: string;
+      modelCatalog: string[];
+      runtimeMode: RuntimeMode;
+      allowEmptyKey: boolean;
+      customHeaders?: string;
+      key?: string;
+      clearKey?: boolean;
+    }
+  | {
+      type: 'account.clone';
+      accountId: string;
+      copyKey?: boolean;
+    }
+  | {
+      type: 'account.selectModel';
+      accountId: string;
+      model: string;
+    }
+  | {
+      type: 'account.test';
+      accountId?: string;
+      presetId?: string;
+      baseUrl: string;
+      wireProtocol: WireProtocol;
+      model: string;
+      customHeaders?: string;
+      key?: string;
+    }
+  | {
+      type: 'account.models';
+      accountId?: string;
+      presetId?: string;
+      baseUrl: string;
+      wireProtocol: WireProtocol;
+      customHeaders?: string;
+      key?: string;
+    }
   | { type: 'account.rename'; accountId: string; label: string }
   | { type: 'account.remove' | 'account.desktopSources'; accountId: string }
   | { type: 'account.desktopSource'; accountId: string; key: string }
@@ -199,7 +378,7 @@ export interface DesktopAPI {
 export const stateLabels: Record<TaskState, string> = {
   draft: '待开始',
   running: '开发中',
-  waiting: '等待额度',
+  waiting: '等待继续',
   attention: '待处理',
   paused: '已暂停',
   review: '待验收',
@@ -211,4 +390,11 @@ export const providerLabels: Record<Provider, string> = {
   claude: 'Claude',
   gemini: 'Gemini',
   deepseek: 'DeepSeek',
+  gateway: '模型 API',
+};
+export const wireProtocolLabels: Record<WireProtocol, string> = {
+  'openai-chat': 'OpenAI Chat Completions',
+  'openai-responses': 'OpenAI Responses',
+  anthropic: 'Anthropic Messages',
+  gemini: 'Google Gemini',
 };

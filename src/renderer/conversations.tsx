@@ -5,6 +5,7 @@ import {
   ArrowUp,
   ChevronDown,
   ChevronRight,
+  CornerDownRight,
   Ellipsis,
   Folder,
   FolderOpen,
@@ -20,15 +21,25 @@ import {
 } from 'lucide-react';
 import type {
   Account,
+  AttachmentItem,
   ChatMessage,
   Conversation,
   MessageCursor,
   MessagePage,
   Permission,
+  PluginListResponse,
   Project,
+  RoutePreview,
+  SlashSuggestion,
 } from '../shared/types';
 import { providerLabels, stateLabels } from '../shared/types';
 import { call, Empty, Modal, time, type Guard } from './ui';
+import {
+  AttachmentPickerButton,
+  ComposerAttachmentStrip,
+  MessageAttachments,
+  useAttachmentDropZone,
+} from './attachments';
 
 export const sourceName = (c: Conversation) =>
   c.source === 'local' ? 'Multi-AI' : providerLabels[c.source];
@@ -426,20 +437,48 @@ export function ProjectSettings({
 interface Draft {
   text: string;
   requestId: string;
+  attachmentIds?: string[];
 }
-const freshDraft = (text = ''): Draft => ({ text, requestId: crypto.randomUUID() });
+const freshDraft = (text = '', attachmentIds: string[] = []): Draft => ({
+  text,
+  requestId: crypto.randomUUID(),
+  attachmentIds: attachmentIds.length ? attachmentIds : undefined,
+});
 function readDraft(key: string): Draft {
   try {
     const d = JSON.parse(localStorage.getItem(key) || 'null');
-    if (d && typeof d.text === 'string' && typeof d.requestId === 'string') return d;
+    if (d && typeof d.text === 'string' && typeof d.requestId === 'string') {
+      return {
+        text: d.text,
+        requestId: d.requestId,
+        attachmentIds: Array.isArray(d.attachmentIds)
+          ? d.attachmentIds.filter((x: unknown): x is string => typeof x === 'string')
+          : undefined,
+      };
+    }
   } catch {}
   return freshDraft();
+}
+function routeCaption(preview: RoutePreview) {
+  switch (preview.mode) {
+    case 'auto':
+      return '预计由 ' + preview.account + ' 回复';
+    case 'desktop':
+      return '由 ' + preview.account + ' 桌面端手动接手';
+    case 'verify':
+      return '发送时先核验 ' + preview.account;
+    case 'waiting':
+      return '暂无可用接手账号';
+    case 'empty':
+      return '选择接手账号';
+  }
 }
 export function ConversationView({
   chat,
   project,
   accounts,
   permissions,
+  tick = 0,
   guard,
   manage,
   details,
@@ -449,6 +488,7 @@ export function ConversationView({
   project: Project;
   accounts: Account[];
   permissions: Permission[];
+  tick?: number;
   guard: Guard;
   manage: () => void;
   details: () => void;
@@ -456,8 +496,14 @@ export function ConversationView({
 }) {
   const draftKey = 'chat-draft-' + chat.id;
   const [draft, setDraft] = useState<Draft>(() => readDraft(draftKey)),
+    [attachments, setAttachments] = useState<AttachmentItem[]>([]),
+    [attachError, setAttachError] = useState(''),
+    [slashes, setSlashes] = useState<SlashSuggestion[]>([]),
+    [slashIdx, setSlashIdx] = useState(0),
+    [slashDismissed, setSlashDismissed] = useState(false),
     [sending, setSending] = useState(false),
     [pages, setPages] = useState(1);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [feed, setFeed] = useState<{ items: ChatMessage[]; more: boolean; pages: number } | null>(
       null,
     ),
@@ -502,17 +548,82 @@ export function ConversationView({
   }, [feed]);
   const write = (v: Draft) => {
     setDraft(v);
-    if (v.text) localStorage.setItem(draftKey, JSON.stringify(v));
+    if (v.text || v.attachmentIds?.length) localStorage.setItem(draftKey, JSON.stringify(v));
     else localStorage.removeItem(draftKey);
   };
-  const blocked = !!activeTurn(chat) || chat.archived || !project.route.length;
+  useEffect(() => {
+    const savedIds = readDraft(draftKey).attachmentIds || [];
+    if (!savedIds.length) {
+      setAttachments([]);
+      return;
+    }
+    let live = true;
+    void Promise.all(
+      savedIds.map((attachmentId) =>
+        call<AttachmentItem>({ type: 'attachment.get', attachmentId }).catch(() => null),
+      ),
+    ).then((rows) => {
+      if (!live) return;
+      const valid = rows.filter((x): x is AttachmentItem => x !== null);
+      setAttachments(valid);
+    });
+    return () => {
+      live = false;
+    };
+  }, [chat.id, draftKey]);
+
+  const appendAttachments = (added: AttachmentItem[]) => {
+    setAttachError('');
+    setAttachments((prev) => {
+      const seen = new Set(prev.map((x) => x.id));
+      const merged = [...prev, ...added.filter((x) => !seen.has(x.id))];
+      write(
+        freshDraft(
+          draft.text,
+          merged.map((x) => x.id),
+        ),
+      );
+      return merged;
+    });
+  };
+  const removeAttachment = (id: string) => {
+    setAttachments((prev) => {
+      const next = prev.filter((x) => x.id !== id);
+      write(
+        freshDraft(
+          draft.text,
+          next.map((x) => x.id),
+        ),
+      );
+      return next;
+    });
+  };
+  const active = !!activeTurn(chat);
+  const blocked = active || chat.archived || !project.route.length;
+  const dz = useAttachmentDropZone(
+    attachments,
+    appendAttachments,
+    setAttachError,
+    sending || chat.archived,
+  );
+  const canSend =
+    !blocked && !sending && !dz.staging && Boolean(draft.text.trim() || attachments.length);
   const send = () => {
-    if (blocked || lock.current || !draft.text.trim()) return;
+    if (!canSend || lock.current) return;
     lock.current = true;
     setSending(true);
+    setAttachError('');
+    const attachmentIds = attachments.map((a) => a.id);
     guard(async () => {
       try {
-        await call({ type: 'chat.send', chatId: chat.id, ...draft });
+        await call({
+          type: 'chat.send',
+          chatId: chat.id,
+          requestId: draft.requestId,
+          text: draft.text,
+          attachments: attachmentIds.length ? attachmentIds : undefined,
+        });
+        setAttachments([]);
         write(freshDraft());
         follow.current = true;
       } finally {
@@ -521,10 +632,57 @@ export function ConversationView({
       }
     });
   };
+  useEffect(() => {
+    let valid = true;
+    void call<PluginListResponse>({ type: 'plugin.list', projectId: project.id })
+      .then((res) => {
+        if (valid) setSlashes(res.slashes || []);
+      })
+      .catch(() => {});
+    return () => {
+      valid = false;
+    };
+  }, [project.id, tick]);
+
+  const slashMatch = !slashDismissed ? draft.text.match(/^\/([^\s\n]*)$/) : null;
+  const slashSuggestions = slashMatch
+    ? slashes
+        .filter((s) => {
+          const q = slashMatch[1].toLowerCase();
+          return (
+            !q ||
+            s.slash.toLowerCase().includes(q) ||
+            s.description.toLowerCase().includes(q)
+          );
+        })
+        .slice(0, 8)
+    : [];
+  const activeSlashIdx = slashSuggestions.length
+    ? Math.min(slashIdx, slashSuggestions.length - 1)
+    : 0;
+  const pickSlash = (s: SlashSuggestion) => {
+    const nextText = '/' + s.slash + ' ';
+    write(
+      freshDraft(
+        nextText,
+        attachments.map((x) => x.id),
+      ),
+    );
+    setSlashIdx(0);
+    setSlashDismissed(false);
+    textareaRef.current?.focus();
+  };
+
   const routeNames = project.route
     .map((id) => accounts.find((a) => a.id === id)?.label)
     .filter(Boolean)
     .join(' → ');
+  const preview = project.preview;
+  const routeLabel = active ? '项目接手顺序' : routeCaption(preview);
+  const nextGateway =
+    !active && (preview.mode === 'auto' || preview.mode === 'verify')
+      ? accounts.find((a) => a.id === preview.accountId && a.provider === 'gateway')
+      : undefined;
   return (
     <section className="chat-workspace">
       <header className="chat-head">
@@ -573,7 +731,16 @@ export function ConversationView({
               <h2>在 {project.name} 开始对话</h2>
             </div>
           )}
-          {feed?.items.map((m) => (
+          {feed?.items.map((m) => m.role === 'handoff' ? (
+            <article key={m.origin + '-' + m.pos} className="chat-msg handoff">
+              <header>
+                <CornerDownRight size={14} aria-hidden="true" />
+                <strong>{m.account} 已接手</strong>
+                <time>{time(m.at, true)}</time>
+              </header>
+              <div>{m.text}</div>
+            </article>
+          ) : (
             <article key={m.origin + '-' + m.pos} className={'chat-msg ' + m.role}>
               <header>
                 <strong>
@@ -585,7 +752,10 @@ export function ConversationView({
                 </strong>
                 {m.at > 0 && <time>{time(m.at, true)}</time>}
               </header>
-              <div>{m.text}</div>
+              <div>
+                <MessageAttachments items={m.attachments} />
+                {m.text && <span>{m.text}</span>}
+              </div>
             </article>
           ))}
         </div>
@@ -608,9 +778,14 @@ export function ConversationView({
               </div>
             </section>
           ))}
-          {activeTurn(chat) && (
+          {active && (
             <div className="turn-status" role="status">
-              <span>{chat.reason || stateLabels[chat.state!]}</span>
+              <div>
+                <span>{chat.reason || stateLabels[chat.state!]}</span>
+                {chat.state === 'waiting' && (
+                  <small>{chat.wake ? '下次复核 · ' + time(chat.wake, true) : '等待账号状态更新后复核'}</small>
+                )}
+              </div>
               {['waiting', 'running'].includes(chat.state!) ? (
                 <button
                   onClick={() => guard(() => call({ type: 'task.pause', taskId: chat.taskId! }))}
@@ -638,15 +813,78 @@ export function ConversationView({
               恢复对话后继续
             </button>
           ) : (
-            <div className="composer">
+            <div
+              className={'composer' + (dz.dragging ? ' dragging' : '')}
+              {...dz.dropProps}
+            >
+              {dz.dragging && <div className="drop-hint">松开以添加图片或文件</div>}
+              {slashSuggestions.length > 0 && (
+                <div className="slash-popover" role="listbox" aria-label="插件命令与技能补全">
+                  {slashSuggestions.map((s, idx) => (
+                    <button
+                      key={s.kind + ':' + s.slash}
+                      type="button"
+                      role="option"
+                      aria-selected={idx === activeSlashIdx}
+                      className={'slash-option' + (idx === activeSlashIdx ? ' active' : '')}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        pickSlash(s);
+                      }}
+                    >
+                      <code>/{s.slash}</code>
+                      <span className="slash-kind">
+                        {s.kind === 'skill' ? '技能' : s.ecosystem}
+                      </span>
+                      <small>{s.description}</small>
+                    </button>
+                  ))}
+                </div>
+              )}
+              <ComposerAttachmentStrip items={attachments} onRemove={removeAttachment} />
               <textarea
+                ref={textareaRef}
                 aria-label="对话消息"
                 autoFocus
-                placeholder="给这个项目发消息…"
+                placeholder="给这个项目发消息（输入 / 唤起插件命令与技能，支持粘贴截图或文件）…"
                 value={draft.text}
                 readOnly={sending}
-                onChange={(e) => write(freshDraft(e.target.value))}
+                onPaste={dz.onPaste}
+                onChange={(e) => {
+                  setSlashDismissed(false);
+                  setSlashIdx(0);
+                  write(
+                    freshDraft(
+                      e.target.value,
+                      attachments.map((x) => x.id),
+                    ),
+                  );
+                }}
                 onKeyDown={(e) => {
+                  if (slashSuggestions.length > 0 && !e.nativeEvent.isComposing) {
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setSlashIdx((i) => (i + 1) % slashSuggestions.length);
+                      return;
+                    }
+                    if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setSlashIdx(
+                        (i) => (i - 1 + slashSuggestions.length) % slashSuggestions.length,
+                      );
+                      return;
+                    }
+                    if (e.key === 'Tab') {
+                      e.preventDefault();
+                      pickSlash(slashSuggestions[activeSlashIdx]);
+                      return;
+                    }
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setSlashDismissed(true);
+                      return;
+                    }
+                  }
                   if (
                     e.key === 'Enter' &&
                     !e.shiftKey &&
@@ -654,25 +892,84 @@ export function ConversationView({
                     e.nativeEvent.keyCode !== 229
                   ) {
                     e.preventDefault();
+                    if (slashSuggestions.length > 0 && draft.text.trim() === '/') {
+                      pickSlash(slashSuggestions[activeSlashIdx]);
+                      return;
+                    }
                     send();
                   }
                 }}
               />
+              {attachError && (
+                <p role="alert" className="attach-error">
+                  {attachError}
+                </p>
+              )}
               <div className="composer-actions">
-                <button className="text" onClick={route} title={routeNames || '配置项目接手账号'}>
-                  <Settings2 size={14} />
-                  {routeNames || '选择接手账号'}
-                </button>
+                <div className="composer-left-tools">
+                  <AttachmentPickerButton
+                    disabled={sending}
+                    staging={dz.staging}
+                    openPicker={() => void dz.openPicker()}
+                    fileInputRef={dz.fileInputRef}
+                    onFilesSelected={(files) => void dz.ingestFiles(files)}
+                  />
+                  <button
+                    className="text"
+                    onClick={route}
+                    aria-label={active ? routeLabel : routeLabel + '，编辑项目接手顺序'}
+                    title={'项目接手顺序 · ' + (routeNames || '未配置')}
+                  >
+                    <Settings2 size={14} />
+                    {routeLabel}
+                  </button>
+                  {nextGateway && nextGateway.modelCatalog.length > 1 ? (
+                    <select
+                      className="composer-model-select"
+                      aria-label="切换当前模型"
+                      title="直接切换当前网关账号使用的模型"
+                      value={nextGateway.model}
+                      onChange={(e) => {
+                        const nextModel = e.target.value;
+                        guard(async () => {
+                          await call({
+                            type: 'account.selectModel',
+                            accountId: nextGateway.id,
+                            model: nextModel,
+                          });
+                        });
+                      }}
+                    >
+                      {nextGateway.modelCatalog.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  ) : nextGateway?.model ? (
+                    <span className="composer-model-pill" title="当前网关默认模型">
+                      {nextGateway.model}
+                    </span>
+                  ) : null}
+                </div>
                 <button
                   className="primary send"
                   aria-label="发送消息"
                   title="发送消息"
                   onClick={send}
-                  disabled={blocked || sending || !draft.text.trim()}
+                  disabled={!canSend}
                 >
                   <ArrowUp size={18} />
                 </button>
               </div>
+              {!active && preview.mode !== 'empty' && (preview.reason || preview.mode === 'waiting') && (
+                <div className="route-feedback">
+                  {preview.reason}
+                  {preview.mode === 'waiting' && (
+                    <span>{preview.wake ? '发送后等待，预计 ' + time(preview.wake, true) + ' 复核' : '发送后等待账号状态更新'}</span>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>

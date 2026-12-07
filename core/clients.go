@@ -61,6 +61,9 @@ func desktop(name string) string {
 	return ""
 }
 func (a *App) binary(r M) string {
+	if r["provider"] == "gateway" && first(str(r["runtimeMode"]), "builtin") != "cli" {
+		return "builtin"
+	}
 	if p := str(r["executable"]); p != "" {
 		if executableFile(p) {
 			return p
@@ -68,7 +71,16 @@ func (a *App) binary(r M) string {
 		return ""
 	}
 	name := map[string]string{"codex": "codex", "claude": "claude", "gemini": "agy", "deepseek": "dsh"}[str(r["provider"])]
-	if r["connection"] == "api" {
+	if r["provider"] == "gateway" {
+		switch str(r["wireProtocol"]) {
+		case "anthropic":
+			name = "claude"
+		case "gemini":
+			name = "agy"
+		default:
+			name = "codex"
+		}
+	} else if r["connection"] == "api" {
 		name = "codex"
 	}
 	suffix := ""
@@ -120,6 +132,12 @@ func (a *App) profileVars(r M) map[string]string {
 			m["CODEX_HOME"] = p
 		} else {
 			m["DSH_HOME"] = p
+		}
+	case "gateway":
+		if str(r["wireProtocol"]) == "anthropic" {
+			m["CLAUDE_CONFIG_DIR"] = p
+		} else {
+			m["CODEX_HOME"] = p
 		}
 	case "gemini":
 		if !yes(r["localProfile"]) || str(r["profile"]) != "" {

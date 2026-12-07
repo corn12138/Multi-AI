@@ -144,17 +144,44 @@ async fn workbench(
     if kind == "update.prepare" {
         return Err("请通过软件更新入口安装".into());
     }
+    if kind == "attachment.pick" {
+        let picked = tauri::async_runtime::spawn_blocking(move || {
+            app.dialog()
+                .file()
+                .set_parent(&window)
+                .set_title("选择图片或文件")
+                .blocking_pick_files()
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        let Some(files) = picked else {
+            return Ok(json!([]));
+        };
+        let mut paths = Vec::with_capacity(files.len());
+        for f in files {
+            paths.push(f.into_path().map_err(|e| e.to_string())?);
+        }
+        action["paths"] = json!(paths);
+        return core.current().request(action).await;
+    }
     if matches!(
         kind,
-        "project.open" | "account.profile" | "account.executable"
+        "project.open" | "account.profile" | "account.executable" | "plugin.import"
     ) {
         let file = kind == "account.executable";
+        let title = if file {
+            "选择官方执行器"
+        } else if kind == "plugin.import" {
+            "选择插件或技能目录"
+        } else {
+            "选择目录"
+        };
         let picked = tauri::async_runtime::spawn_blocking(move || {
-            let dialog = app.dialog().file().set_parent(&window);
+            let dialog = app.dialog().file().set_parent(&window).set_title(title);
             if file {
-                dialog.set_title("选择官方执行器").blocking_pick_file()
+                dialog.blocking_pick_file()
             } else {
-                dialog.set_title("选择目录").blocking_pick_folder()
+                dialog.blocking_pick_folder()
             }
         })
         .await

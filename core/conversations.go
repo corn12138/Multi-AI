@@ -10,12 +10,12 @@ import (
 
 const chatList = `SELECT c.id,c.projectId,c.source,coalesce(c.customTitle,c.title) title,
  max(c.updated,coalesce(t.updated,0)) updated,coalesce(c.pinned,c.sourcePinned) pinned,
- coalesce(c.archived,c.sourceArchived) archived,c.issue,c.taskId,t.state,t.reason,
- coalesce(c.fingerprint,'') || ':' || coalesce((SELECT max(e.id) FROM events e WHERE e.taskId=c.taskId AND e.kind IN ('request','message','note')),0) messageVersion
+ coalesce(c.archived,c.sourceArchived) archived,c.issue,c.taskId,t.state,t.reason,t.wake,
+ coalesce(c.fingerprint,'') || ':' || coalesce((SELECT max(e.id) FROM events e WHERE e.taskId=c.taskId AND e.kind IN ('request','message','note','handoff')),0) messageVersion
  FROM conversations c LEFT JOIN tasks t ON t.id=c.taskId`
 
-func (a *App) chats() []M {
-	rows := a.rows(chatList + " WHERE NOT EXISTS(SELECT 1 FROM project_visibility v WHERE v.projectId=c.projectId) AND (c.taskId IS NOT NULL OR NOT EXISTS(SELECT 1 FROM native_histories h WHERE h.projectId=c.projectId AND h.sourceKey=c.sourceKey)) ORDER BY pinned DESC,updated DESC,c.id")
+func (q queries) chats() []M {
+	rows := q.rows(chatList + " WHERE NOT EXISTS(SELECT 1 FROM project_visibility v WHERE v.projectId=c.projectId) AND (c.taskId IS NOT NULL OR NOT EXISTS(SELECT 1 FROM native_histories h WHERE h.projectId=c.projectId AND h.sourceKey=c.sourceKey)) ORDER BY pinned DESC,updated DESC,c.id")
 	for _, r := range rows {
 		r["pinned"] = yes(r["pinned"])
 		r["archived"] = yes(r["archived"])
@@ -150,9 +150,9 @@ func (q queries) chat(id string) M {
 	check(c != nil, "对话不存在")
 	return c
 }
-func (a *App) sendChat(id, request, msg string) {
+func (a *App) sendChat(id, request, msg string, attachmentIDs []string) {
 	msg = strings.TrimSpace(msg)
-	check(msg != "" && len(msg) <= 128<<10, "消息需要有内容且小于 128 KB")
+	check((msg != "" || len(attachmentIDs) > 0) && len(msg) <= 128<<10, "请输入消息或添加附件（文本需小于 128 KB）")
 	check(request != "" && len(request) <= 100, "消息标识无效")
 	a.begin(id, "", func(q queries) bool {
 		c := q.chat(id)
@@ -163,13 +163,22 @@ func (a *App) sendChat(id, request, msg string) {
 		check(a.jobs[id] == nil, "上一条消息仍在处理中")
 		check(!yes(firstValue(c["archived"], c["sourceArchived"])), "请先恢复此对话")
 		check(q.one("SELECT 1 FROM project_visibility WHERE projectId=?", c["projectId"]) == nil, "请先重新打开项目")
+		goalText := safe(msg)
+		if goalText == "" {
+			goalText = "查看并处理所附图片与文件"
+		}
 		if c["taskId"] == nil {
 			title := first(str(c["customTitle"]), str(c["title"]))
 			if c["source"] == "local" && c["customTitle"] == nil {
-				title = chatTitle(msg)
+				if msg != "" {
+					title = chatTitle(msg)
+				} else if len(attachmentIDs) > 0 {
+					firstAtt := q.one("SELECT name FROM attachments WHERE id=?", attachmentIDs[0])
+					title = chatTitle("附件 · " + first(str(firstAtt["name"]), "图片与文件"))
+				}
 				q.exec("UPDATE conversations SET title=? WHERE id=?", title, id)
 			}
-			q.exec("INSERT INTO tasks(id,projectId,title,goal,acceptance,state,created,updated) VALUES(?,?,?,?,?,'draft',?,?)", id, c["projectId"], title, safe(msg), "", now(), now())
+			q.exec("INSERT INTO tasks(id,projectId,title,goal,acceptance,state,created,updated) VALUES(?,?,?,?,?,'draft',?,?)", id, c["projectId"], title, goalText, "", now(), now())
 			q.exec("UPDATE conversations SET taskId=? WHERE id=?", id, id)
 		} else {
 			t := q.task(id)
@@ -177,7 +186,8 @@ func (a *App) sendChat(id, request, msg string) {
 			q.setState(id, "draft", "", nil)
 		}
 		q.exec("INSERT INTO chat_requests VALUES(?,?)", id, request)
-		q.exec("INSERT INTO events(taskId,kind,text,ref,at) VALUES(?,'request',?,?,?)", id, safe(msg), request, now())
+		eid := q.eventWithID(id, nil, "request", msg, request)
+		q.linkAttachments(eid, attachmentIDs)
 		return true
 	})
 }
@@ -189,9 +199,10 @@ func firstValue(a, b any) any {
 }
 
 const messageFeed = `SELECT position pos,0 origin,role,text,at,'' account FROM conversation_messages WHERE chatId=?
- UNION ALL SELECT e.id,1,CASE e.kind WHEN 'request' THEN 'user' WHEN 'message' THEN 'assistant' ELSE 'note' END,e.text,e.at,coalesce(a.label,'')
+ UNION ALL SELECT e.id,1,CASE e.kind WHEN 'request' THEN 'user' WHEN 'message' THEN 'assistant' WHEN 'handoff' THEN 'handoff' ELSE 'note' END,
+ CASE WHEN e.kind='handoff' THEN r.handoffReason ELSE e.text END,e.at,coalesce(a.label,'')
  FROM events e LEFT JOIN runs r ON r.id=e.runId LEFT JOIN accounts a ON a.id=r.accountId
- WHERE e.taskId=? AND e.kind IN ('request','message','note')`
+ WHERE e.taskId=? AND (e.kind IN ('request','message','note') OR (e.kind='handoff' AND r.handoffReason<>''))`
 
 func (a *App) messages(id string, before M) M {
 	c := a.chat(id)
@@ -207,16 +218,40 @@ func (a *App) messages(id string, before M) M {
 		rows = rows[:40]
 	}
 	slices.Reverse(rows)
+	var eventIDs []int64
+	for _, r := range rows {
+		if int(num(r["origin"])) == 1 {
+			eventIDs = append(eventIDs, int64(num(r["pos"])))
+		}
+	}
+	attMap := a.eventAttachmentsMap(eventIDs)
+	for _, r := range rows {
+		if int(num(r["origin"])) == 1 {
+			if list := attMap[int64(num(r["pos"]))]; len(list) > 0 {
+				r["attachments"] = list
+			}
+		}
+	}
 	return M{"messages": rows, "more": more}
 }
 func (a *App) chatPrompt(c, p M) string {
 	id := str(c["id"])
 	req := a.one("SELECT id,text FROM events WHERE taskId=? AND kind='request' ORDER BY id DESC LIMIT 1", id)
-	rows := a.rows("SELECT role,text,origin,pos FROM ("+messageFeed+") WHERE origin=0 OR pos<>? ORDER BY at DESC,origin DESC,pos DESC LIMIT 100", id, id, req["id"])
+	rows := a.rows("SELECT role,text,origin,pos FROM ("+messageFeed+") WHERE role<>'handoff' AND (origin=0 OR pos<>?) ORDER BY at DESC,origin DESC,pos DESC LIMIT 100", id, id, req["id"])
 	history := []string{}
 	size := 0
 	for _, r := range rows {
-		line := str(r["role"]) + " ・ " + cut(str(r["text"]), min(8000, 32000-size))
+		bodyText := str(r["text"])
+		if int(num(r["origin"])) == 1 {
+			if prevAtts := a.gatewayAttachmentsForEvent(int64(num(r["pos"]))); len(prevAtts) > 0 {
+				names := make([]string, 0, len(prevAtts))
+				for _, pa := range prevAtts {
+					names = append(names, pa.Name+" ("+pa.Path+")")
+				}
+				bodyText = strings.TrimSpace(bodyText + "\n[历史附件: " + strings.Join(names, ", ") + "]")
+			}
+		}
+		line := str(r["role"]) + " ・ " + cut(bodyText, min(8000, 32000-size))
 		history = append(history, line)
 		size += len(line)
 		if size >= 32000 {
@@ -237,7 +272,27 @@ func (a *App) chatPrompt(c, p M) string {
 		}
 		sections = append(sections, "本轮已有的执行记录\n"+strings.Join(logs, "\n"))
 	}
-	return strings.Join(append(sections, "用户本轮消息\n"+str(req["text"])), "\n\n")
+	if a.one("SELECT 1 FROM events WHERE taskId=? AND id>? AND kind='handoff' LIMIT 1", id, req["id"]) != nil {
+		// The next executor shares the worktree, but its native session has no record of the previous edits.
+		var paths []string
+		for _, change := range a.changes(id, nil) {
+			paths = append(paths, str(change["path"]))
+		}
+		if len(paths) > 0 {
+			sections = append(sections, "当前任务已改动的文件\n"+cut(strings.Join(paths, "\n"), 3600))
+		}
+	}
+	userMsg := strings.TrimSpace(str(req["text"]))
+	eco := a.resolveActiveEcosystem(str(p["path"]))
+	userMsg = expandSlashInput(userMsg, eco)
+	reqAtts := a.gatewayAttachmentsForEvent(int64(num(req["id"])))
+	if userMsg == "" && len(reqAtts) > 0 {
+		userMsg = "请查看并结合所附图片/文件处理。"
+	}
+	if attCtx := formatAttachmentsContext(reqAtts); attCtx != "" {
+		sections = append(sections, attCtx)
+	}
+	return strings.Join(append(sections, "用户本轮消息\n"+userMsg), "\n\n")
 }
 
 func (a *App) conversationAction(m M) any {
@@ -273,7 +328,7 @@ func (a *App) conversationAction(m M) any {
 	case "chat.messages":
 		return a.messages(id, obj(m["before"]))
 	case "chat.send":
-		a.sendChat(id, str(m["requestId"]), str(m["text"]))
+		a.sendChat(id, str(m["requestId"]), str(m["text"]), list(m["attachments"]))
 		return nil
 	case "chat.rename":
 		title := strings.TrimSpace(str(m["title"]))

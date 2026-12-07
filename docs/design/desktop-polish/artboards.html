@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Multi-AI · Desktop previews</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; font: 14px/1.4 system-ui, sans-serif; background: #e6e9e2; color: #223027; }
+    header { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid #c5cec4; background: #f7f8f5; }
+    header strong { margin-right: 6px; }
+    header a { margin-left: auto; color: #275d45; }
+    button { font: inherit; padding: 6px 10px; min-height: 34px; border: 1px solid #c5cec4; border-radius: 6px; background: #fff; color: inherit; cursor: pointer; }
+    button[aria-pressed="true"] { background: #275d45; border-color: #275d45; color: white; }
+    :focus-visible { outline: 2px solid #356e53; outline-offset: 2px; }
+    main { min-height: 0; flex: 1; display: grid; place-items: center; overflow: hidden; }
+    #window { position: relative; background: #fcfdfb; box-shadow: 0 6px 28px #16251b20; }
+    iframe { position: absolute; inset: 0 auto auto 0; border: 0; transform-origin: top left; }
+    @media (max-width: 620px) { header { font-size: 12px; } header strong { display: none; } }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>Desktop preview</strong>
+    <button type="button" id="windows" aria-pressed="false">Windows · 950 × 640</button>
+    <button type="button" id="mac" aria-pressed="false">macOS · 1370 × 880</button>
+    <a id="fluid" href="index.html">Open at window size</a>
+  </header>
+  <main id="stage"><div id="window"></div></main>
+  <script>
+    const scenes = {
+      windows: { width: 950, height: 640, theme: "dark", label: "Windows compact preview" },
+      mac: { width: 1370, height: 880, theme: "light", label: "macOS wide preview" }
+    };
+    const stage = document.getElementById("stage");
+    const frameBox = document.getElementById("window");
+    const frames = new Map();
+    let current;
+    function fit() {
+      const frame = frames.get(current);
+      if (!frame) return;
+      const scene = scenes[current];
+      // Scale the surrounding preview while keeping the app at its actual logical window size.
+      const scale = Math.max(0, Math.min(1, (stage.clientWidth - 20) / scene.width, (stage.clientHeight - 20) / scene.height));
+      frameBox.style.width = (scene.width * scale) + "px";
+      frameBox.style.height = (scene.height * scale) + "px";
+      frame.style.transform = "scale(" + scale + ")";
+    }
+    function show(name) {
+      current = name;
+      const scene = scenes[name];
+      const url = "index.html?theme=" + scene.theme;
+      if (!frames.has(name)) {
+        const frame = document.createElement("iframe");
+        frame.width = scene.width;
+        frame.height = scene.height;
+        frame.title = scene.label;
+        frame.src = url;
+        frames.set(name, frame);
+        frameBox.append(frame);
+      }
+      for (const [id, frame] of frames) frame.hidden = id !== name;
+      for (const id of Object.keys(scenes)) document.getElementById(id).setAttribute("aria-pressed", String(id === name));
+      document.getElementById("fluid").href = url;
+      fit();
+    }
+    for (const id of Object.keys(scenes)) document.getElementById(id).addEventListener("click", () => show(id));
+    new ResizeObserver(fit).observe(stage);
+    show(new URLSearchParams(location.search).get("platform") === "mac" ? "mac" : "windows");
+  </script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 import { workbench } from './bridge';
 import { useEffect, useRef, type ReactNode } from 'react';
-import { X, Command, Sparkles, Feather, Orbit } from 'lucide-react';
+import { X, Command, Sparkles, Feather, Orbit, Server } from 'lucide-react';
 import type { Account, Provider, TaskState } from '../shared/types';
 import { stateLabels } from '../shared/types';
 export const call = workbench.call;
@@ -19,12 +19,19 @@ export const status: Record<Account['state'], string> = {
   unknown: '待核验',
   offline: '连接异常',
   login: '待登录',
+  mismatch: '身份不符',
   missing: '缺少执行器',
   desktop: '桌面端可用',
   local: '执行器已连接',
 };
 export function Mark({ provider }: { provider: Provider }) {
-  const Glyph = { codex: Command, claude: Feather, gemini: Sparkles, deepseek: Orbit }[provider];
+  const Glyph = {
+    codex: Command,
+    claude: Feather,
+    gemini: Sparkles,
+    deepseek: Orbit,
+    gateway: Server,
+  }[provider];
   return (
     <span className={'mark ' + provider}>
       <Glyph size={21} strokeWidth={1.8} />
@@ -41,12 +48,13 @@ export function State({ state }: { state: TaskState }) {
 }
 export function AccountBadge({ a }: { a: Account }) {
   return (
-    <span className={'tag account-' + a.state}>
+    <span className={'tag account-' + (a.cooling ? 'cooling' : a.state)}>
       <i />
-      {status[a.state]}
+      {accountStatus(a)}
     </span>
   );
 }
+export const accountStatus = (a: Account) => (a.cooling ? '额度冷却中' : status[a.state]);
 export function Modal({
   title,
   close,
