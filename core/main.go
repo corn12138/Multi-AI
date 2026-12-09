@@ -88,7 +88,7 @@ func (a *App) dispatch(m M) any {
 		a.syncProject(result)
 		a.changed()
 		return result
-	case "project.sync", "project.hide", "project.rename", "chat.create", "chat.send", "chat.messages", "chat.archive", "chat.pin", "chat.rename":
+	case "project.sync", "project.hide", "project.rename", "chat.create", "chat.send", "chat.messages", "chat.search", "chat.archive", "chat.pin", "chat.rename":
 		return a.conversationAction(m)
 	case "project.route":
 		project := str(m["projectId"])

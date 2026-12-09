@@ -7,7 +7,7 @@ use std::{
     path::PathBuf,
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicU8, Ordering},
         Arc, Mutex,
     },
 };
@@ -90,14 +90,7 @@ impl Core {
                 } else if msg["event"] == "changed" {
                     let _ = handle.emit("workbench-changed", ());
                 } else if msg["event"] == "notification" {
-                    if let Some(body) = msg["body"].as_str() {
-                        let _ = handle
-                            .notification()
-                            .builder()
-                            .title("Multi-AI")
-                            .body(body)
-                            .show();
-                    }
+                    notify(&handle, &msg);
                 }
             }
             pending.lock().unwrap().clear();
@@ -198,6 +191,106 @@ fn show(app: &AppHandle) {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
+        // React puts focus back on the last focused control (the composer by default).
+        let _ = w.emit("window:restored", ());
+    }
+}
+/// Closing the window only hides it; tasks keep running until the app quits from a menu.
+#[tauri::command]
+fn window_hide(window: tauri::WebviewWindow) {
+    let _ = window.hide();
+}
+#[tauri::command]
+fn app_quit(app: AppHandle) {
+    app.exit(0);
+}
+/// Interface words in the language the webview chose; the core and the shell don't know it.
+#[derive(Default)]
+struct Labels(Mutex<Value>);
+
+fn notify(app: &AppHandle, msg: &Value) {
+    let labels = app.state::<Labels>().0.lock().unwrap().clone();
+    let text = |k: &str, d: &str| labels[k].as_str().unwrap_or(d).to_owned();
+    let s = |k: &str| msg[k].as_str().unwrap_or_default();
+    let state = if s("state") == "review" { text("review", "Ready for review") } else { text("attention", "Needs your check") };
+    let mut body = s("title").to_owned();
+    if !s("project").is_empty() {
+        body = format!("{body} · {}", s("project"));
+    }
+    if !s("reason").is_empty() {
+        body = format!("{body}. {}", s("reason"));
+    }
+    let _ = app
+        .notification()
+        .builder()
+        .title(format!("Multi-AI · {state}"))
+        .body(body)
+        .extra("taskId", s("taskId"))
+        .extra("projectId", s("projectId"))
+        .show();
+}
+
+/// The tray icon, with a dot in its top-right corner while a task runs. On macOS it stays a
+/// template image, so the dot is drawn in the glyph's colour and the menu bar tints both.
+fn tray_icon(app: &AppHandle, running: bool) -> Option<tauri::image::Image<'static>> {
+    #[cfg(target_os = "macos")]
+    let base = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png")).ok()?;
+    #[cfg(not(target_os = "macos"))]
+    let base = app.default_window_icon()?.clone();
+    let _ = app;
+    let (w, h) = (base.width(), base.height());
+    let mut px = base.rgba().to_vec();
+    if running {
+        let r = w as f32 * 0.17;
+        let (cx, cy) = (w as f32 - r - 0.5, r + 0.5);
+        // A transparent ring keeps the dot apart from the glyph it overlaps.
+        let ring = r + w as f32 * 0.07;
+        #[cfg(target_os = "macos")]
+        let dot = [0u8, 0, 0, 255];
+        #[cfg(not(target_os = "macos"))]
+        let dot = [0x2f, 0x9a, 0x62, 255];
+        for y in 0..h {
+            for x in 0..w {
+                let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
+                let i = ((y * w + x) * 4) as usize;
+                if d <= r {
+                    px[i..i + 4].copy_from_slice(&dot);
+                } else if d <= ring {
+                    px[i + 3] = 0;
+                }
+            }
+        }
+    }
+    Some(tauri::image::Image::new_owned(px, w, h))
+}
+
+/// The tray mirrors the workbench: its status line and whether Pause task applies.
+#[tauri::command]
+fn tray_status(app: AppHandle, labels: Value, status: String, running: bool) {
+    *app.state::<Labels>().0.lock().unwrap() = labels.clone();
+    let Some(tray) = app.tray_by_id("main") else {
+        return;
+    };
+    let _ = tray.set_tooltip(Some(format!("Multi-AI · {status}")));
+    static BADGE: AtomicU8 = AtomicU8::new(2);
+    if BADGE.swap(running as u8, Ordering::Relaxed) != running as u8 {
+        #[cfg(target_os = "macos")]
+        let _ = tray.set_icon_templated(tray_icon(&app, running));
+        #[cfg(not(target_os = "macos"))]
+        let _ = tray.set_icon(tray_icon(&app, running));
+    }
+    let text = |k: &str, d: &str| labels[k].as_str().unwrap_or(d).to_owned();
+    let items = (|| -> tauri::Result<Menu<tauri::Wry>> {
+        let head = MenuItem::with_id(&app, "status", &status, false, None::<&str>)?;
+        let open = MenuItem::with_id(&app, "open", text("open", "Open workbench"), true, None::<&str>)?;
+        let pause = MenuItem::with_id(&app, "pause", text("pause", "Pause task"), running, None::<&str>)?;
+        let check = MenuItem::with_id(&app, "updates", text("updates", "Check for updates"), true, None::<&str>)?;
+        let quit = MenuItem::with_id(&app, "quit", text("quit", "Quit Multi-AI"), true, None::<&str>)?;
+        let sep = || tauri::menu::PredefinedMenuItem::separator(&app);
+        Menu::with_items(&app, &[&head, &sep()?, &open, &pause, &check, &sep()?, &quit])
+    })();
+    if let Ok(menu) = items {
+        let _ = tray.set_menu(Some(menu));
     }
 }
 fn main() {
@@ -207,22 +300,41 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::Pending::default())
+        .manage(Labels::default())
         .invoke_handler(tauri::generate_handler![
             workbench,
             updates::check_update,
-            updates::install_update
+            updates::download_update,
+            updates::install_update,
+            window_hide,
+            app_quit,
+            tray_status
         ])
         .setup(|app| {
+            // Registered before the core starts: notifications shown before a handler exists
+            // report no clicks.
+            let handle = app.handle().clone();
+            app.notification().on_action(move |p| {
+                if p.action_id() != "tap" {
+                    return;
+                }
+                let extra = p.notification().map(|n| n.extra().clone()).unwrap_or_default();
+                show(&handle);
+                let _ = handle.emit(
+                    "notification:open",
+                    json!({"taskId": extra.get("taskId"), "projectId": extra.get("projectId")}),
+                );
+            })?;
             app.manage(CoreHost(Mutex::new(Arc::new(Core::start(app.handle())?))));
-            let open = MenuItem::with_id(app, "open", "打开 Multi-AI", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "退出工作台", true, None::<&str>)?;
+            let open = MenuItem::with_id(app, "open", "Open workbench", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit Multi-AI", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &quit])?;
             #[cfg(target_os = "macos")]
-            let tray = TrayIconBuilder::new().icon_templated(tauri::image::Image::from_bytes(
+            let tray = TrayIconBuilder::with_id("main").icon_templated(tauri::image::Image::from_bytes(
                 include_bytes!("../icons/tray.png"),
             )?);
             #[cfg(not(target_os = "macos"))]
-            let tray = TrayIconBuilder::new().icon(app.default_window_icon().unwrap().clone());
+            let tray = TrayIconBuilder::with_id("main").icon(app.default_window_icon().unwrap().clone());
             tray.menu(&menu)
                 .tooltip("Multi-AI")
                 .show_menu_on_left_click(false)
@@ -240,7 +352,18 @@ fn main() {
                 })
                 .on_menu_event(|app, e| match e.id().as_ref() {
                     "open" => show(app),
-                    "quit" => app.exit(0),
+                    "pause" => {
+                        let _ = app.emit("tray:pause", ());
+                    }
+                    "updates" => {
+                        show(app);
+                        let _ = app.emit("tray:check-updates", ());
+                    }
+                    // The window asks before quitting while a task runs; it calls app_quit itself.
+                    "quit" => {
+                        show(app);
+                        let _ = app.emit("app:quit-requested", ());
+                    }
                     _ => (),
                 })
                 .build(app)?;
@@ -248,8 +371,9 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                // The window decides: hide at once when idle, or ask first while a task runs.
                 api.prevent_close();
-                let _ = window.hide();
+                let _ = window.emit("window:close-requested", ());
             }
         })
         .build(tauri::generate_context!())

@@ -1,6 +1,7 @@
 import { useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
 import { FileCode2, FileText, Image as ImageIcon, Paperclip, X } from 'lucide-react';
 import type { AttachmentItem } from '../shared/types';
+import { L } from './i18n';
 import { call, Modal } from './ui';
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
@@ -16,7 +17,7 @@ function readAsDataURL(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error(`读取文件「${file.name}」失败`));
+    reader.onerror = () => reject(new Error(L('读取文件「' + file.name + '」失败', "Couldn't read " + file.name)));
     reader.readAsDataURL(file);
   });
 }
@@ -29,7 +30,7 @@ function normalizeClipboardFileName(file: File, index: number): string {
     .map((n) => String(n).padStart(2, '0'))
     .join('');
   const ext = (file.type.split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '');
-  return `粘贴图片-${stamp}${index > 0 ? '-' + (index + 1) : ''}.${ext || 'png'}`;
+  return `${L('粘贴图片', 'pasted-image')}-${stamp}${index > 0 ? '-' + (index + 1) : ''}.${ext || 'png'}`;
 }
 
 export function extractClipboardFiles(e: ClipboardEvent): File[] {
@@ -66,11 +67,11 @@ export async function stageBrowserFiles(
   existingCount: number,
 ): Promise<AttachmentItem[]> {
   if (existingCount + files.length > MAX_TURN_ATTACHMENTS) {
-    throw new Error(`单条消息最多附加 ${MAX_TURN_ATTACHMENTS} 个文件或图片`);
+    throw new Error(L('单条消息最多附加 ' + MAX_TURN_ATTACHMENTS + ' 个文件或图片', 'A message can carry up to ' + MAX_TURN_ATTACHMENTS + ' files or images'));
   }
   for (const f of files) {
     if (f.size > MAX_FILE_BYTES) {
-      throw new Error(`「${f.name || '粘贴内容'}」超过 25 MB 限制`);
+      throw new Error(L('「' + (f.name || '粘贴内容') + '」超过 25 MB 限制', (f.name || 'Pasted content') + ' is over the 25 MB limit'));
     }
   }
   const staged: AttachmentItem[] = [];
@@ -152,7 +153,7 @@ export function useAttachmentDropZone(
   const openPicker = async () => {
     if (disabled || staging) return;
     if (items.length >= MAX_TURN_ATTACHMENTS) {
-      onError(`单条消息最多附加 ${MAX_TURN_ATTACHMENTS} 个文件或图片`);
+      onError(L('单条消息最多附加 ' + MAX_TURN_ATTACHMENTS + ' 个文件或图片', 'A message can carry up to ' + MAX_TURN_ATTACHMENTS + ' files or images'));
       return;
     }
     setStaging(true);
@@ -211,12 +212,12 @@ export function AttachmentPickerButton({
         type="button"
         className="text attach-trigger"
         disabled={disabled || staging}
-        aria-label="添加图片或文件"
-        title="添加图片或文件（也支持直接粘贴截图或拖拽文件到输入框）"
+        aria-label={L('添加图片或文件', 'Add images or files')}
+        title={L('添加图片或文件（也可以直接粘贴截图或把文件拖到输入框）', 'Add images or files (you can also paste a screenshot or drop files on the message box)')}
         onClick={openPicker}
       >
         <Paperclip size={14} />
-        {staging ? '正在读取…' : '图片 / 文件'}
+        {staging ? L('正在读取…', 'Reading…') : L('图片 / 文件', 'Images / files')}
       </button>
     </>
   );
@@ -233,14 +234,14 @@ export function ComposerAttachmentStrip({
   if (!items.length) return null;
   return (
     <>
-      <div className="attachment-strip" aria-label="待发送附件">
+      <div className="attachment-strip" aria-label={L('待发送附件', 'Attachments to send')}>
         {items.map((att) => (
           <div key={att.id} className={'attachment-card ' + att.kind}>
             {att.kind === 'image' && att.previewUrl ? (
               <button
                 type="button"
                 className="attachment-thumb"
-                title={'预览 ' + att.name}
+                title={L('预览 ', 'Preview ') + att.name}
                 onClick={() => setPreview(att)}
               >
                 <img src={att.previewUrl} alt={att.name} />
@@ -263,7 +264,7 @@ export function ComposerAttachmentStrip({
             <button
               type="button"
               className="attachment-remove"
-              aria-label={'移除附件 ' + att.name}
+              aria-label={L('移除附件 ', 'Remove attachment ') + att.name}
               onClick={() => onRemove(att.id)}
             >
               <X size={13} />
@@ -296,7 +297,7 @@ export function MessageAttachments({ items }: { items?: AttachmentItem[] }) {
               key={img.id}
               type="button"
               className="msg-image-btn"
-              title={img.name + ' · 点击放大查看'}
+              title={img.name + L(' · 点击放大查看', ' · Click to enlarge')}
               onClick={() => setPreview(img)}
             >
               <img src={img.previewUrl} alt={img.name} />

@@ -181,7 +181,9 @@ func (a *App) begin(id, manual string, prepare func(queries) bool) {
 		cancel()
 		a.changed()
 		if state == "review" || state == "attention" {
-			a.send(M{"event": "notification", "body": str(t["title"]) + " · " + str(a.task(id)["reason"])})
+			// The ids travel with the notification so a click opens this task's chat.
+			a.send(M{"event": "notification", "state": state, "taskId": id, "projectId": str(t["projectId"]),
+				"title": str(t["title"]), "project": str(p["name"]), "reason": str(a.task(id)["reason"])})
 		}
 		if again {
 			a.start(id, "")

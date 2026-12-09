@@ -583,7 +583,18 @@ func (a *App) refresh(id string) M {
 				stale = true
 			}
 		}
-		q.exec("UPDATE accounts SET state=?,detail=?,identity=?,buckets=?,observed=?,quotaStale=?,nativeSubject=?,desktopOrg=?,quotaSource=? WHERE id=? AND removedAt IS NULL", p.state, p.detail, r["identity"], js(r["buckets"]), r["observed"], stale, r["nativeSubject"], r["desktopOrg"], r["quotaSource"], id)
+		// The provider's observation time and this attempt are kept apart, so a failed or offline
+		// check never moves the reading's time or replaces it.
+		result := "same"
+		switch {
+		case !stale && num(r["observed"]) > num(original["observed"]):
+			result = "new"
+		case p.state == "offline":
+			result = "offline"
+		case p.state != "ready" && p.state != "desktop" && p.state != "local":
+			result = "failed"
+		}
+		q.exec("UPDATE accounts SET state=?,detail=?,identity=?,buckets=?,observed=?,quotaStale=?,nativeSubject=?,desktopOrg=?,quotaSource=?,checked=?,checkResult=?,checkDetail=? WHERE id=? AND removedAt IS NULL", p.state, p.detail, r["identity"], js(r["buckets"]), r["observed"], stale, r["nativeSubject"], r["desktopOrg"], r["quotaSource"], now(), result, p.detail, id)
 		q.observeAvailability(id, started)
 	})
 	a.changed()

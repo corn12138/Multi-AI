@@ -27,8 +27,9 @@ import type {
   RuntimeMode,
   WireProtocol,
 } from '../shared/types';
-import { providerLabels, wireProtocolLabels } from '../shared/types';
-import { call, Modal, Empty, time, accountStatus, AccountBadge, Mark, type Guard } from './ui';
+import { wireProtocolLabels } from '../shared/types';
+import { L } from './i18n';
+import { PROV, call, Modal, Empty, time, accountStatus, AccountBadge, Mark, type Guard } from './ui';
 import {
   AttachmentPickerButton,
   ComposerAttachmentStrip,
@@ -304,7 +305,7 @@ function ModelCatalogSection({
       const merged = Array.from(new Set([...list, ...catalog]));
       const nextModel = model && merged.includes(model) ? model : list[0] || model;
       onChange(nextModel, merged);
-      onFeedback?.(`已获取 ${list.length} 个可用模型`);
+      onFeedback?.(L('已获取 ' + list.length + ' 个可用模型', list.length + ' models found'));
     } catch (e) {
       if (currentSeq === seq.current) onError(message(e));
     } finally {
@@ -328,7 +329,7 @@ function ModelCatalogSection({
         key: apiKey,
       });
       onFeedback?.(
-        `✓ 实测连通 · ${res.latencyMs} ms · 模型 ${res.model}${res.reply ? ` 回复「${res.reply}」` : ''}`,
+        L('✓ 实测连通 · ' + res.latencyMs + ' ms · 模型 ' + res.model + (res.reply ? ' 回复「' + res.reply + '」' : ''), '✓ Connected · ' + res.latencyMs + ' ms · model ' + res.model + (res.reply ? ' replied “' + res.reply + '”' : '')),
       );
     } catch (e) {
       onError(message(e));
@@ -350,7 +351,7 @@ function ModelCatalogSection({
     <div className="gateway-models">
       <div className="gateway-models-head">
         <span>
-          模型目录 {catalog.length > 0 && <small className="muted">({catalog.length})</small>}
+          {L('模型目录', 'Models')} {catalog.length > 0 && <small className="muted">({catalog.length})</small>}
         </span>
         <div className="gateway-head-actions">
           <button
@@ -358,10 +359,10 @@ function ModelCatalogSection({
             className="text"
             disabled={disabled || testing || !model.trim() || !baseUrl.trim()}
             onClick={() => void testInference()}
-            title="发送最小推理请求验证地址、协议、密钥与模型是否全链路畅通"
+            title={L('发送最小推理请求验证地址、协议、密钥与模型是否全链路畅通', 'Send a minimal request to check the address, protocol, key and model end to end')}
           >
             <Zap size={13} />
-            {testing ? '测试中…' : '测试对话'}
+            {testing ? L('测试中…', 'Testing…') : L('测试对话', 'Test chat')}
           </button>
           <button
             type="button"
@@ -370,12 +371,12 @@ function ModelCatalogSection({
             onClick={() => void fetchModels()}
           >
             <RefreshCw size={13} />
-            {fetching ? '正在获取…' : '获取可用模型'}
+            {fetching ? L('正在获取…', 'Fetching…') : L('获取可用模型', 'Fetch models')}
           </button>
         </div>
       </div>
       <small className="muted">
-        {model ? `当前默认模型：${model}` : '请从列表选择默认模型，或手动添加目录外模型 ID'}
+        {model ? `当前默认模型：${model}` : L('请从列表选择默认模型，或手动添加目录外模型 ID', 'Choose a default model from the list, or add a model ID by hand')}
       </small>
       {catalog.length > 6 && (
         <div className="gateway-model-filter">
@@ -383,20 +384,20 @@ function ModelCatalogSection({
           <input
             type="search"
             value={filter}
-            placeholder={`筛选已获取的 ${catalog.length} 个模型…`}
-            aria-label="筛选模型目录"
+            placeholder={L('筛选已获取的 ' + catalog.length + ' 个模型…', 'Filter ' + catalog.length + ' models…')}
+            aria-label={L('筛选模型目录', 'Filter models')}
             onChange={(e) => setFilter(e.target.value)}
           />
         </div>
       )}
       {catalog.length === 0 ? (
         <div className="gateway-models-empty">
-          尚未添加模型；点击右上角「获取可用模型」拉取，或点击下方「+ 添加模型」直接填写模型 ID。
+          {L('尚未添加模型；点击右上角「获取可用模型」拉取，或点击下方「+ 添加模型」直接填写模型 ID。', 'No models yet. Use Fetch models above, or + Add model below to enter a model ID.')}
         </div>
       ) : visibleCatalog.length === 0 ? (
-        <div className="gateway-models-empty">没有匹配「{filter}」的模型</div>
+        <div className="gateway-models-empty">{L('没有匹配「' + filter + '」的模型', 'No models match “' + filter + '”')}</div>
       ) : (
-        <div className="gateway-model-chips" role="listbox" aria-label="模型目录">
+        <div className="gateway-model-chips" role="listbox" aria-label={L('模型目录', 'Models')}>
           {visibleCatalog.map((item) => {
             const active = item === model;
             return (
@@ -414,7 +415,7 @@ function ModelCatalogSection({
                 <button
                   type="button"
                   className="chip-remove"
-                  aria-label={'移除模型 ' + item}
+                  aria-label={L('移除模型 ', 'Remove model ') + item}
                   onClick={() => removeModel(item)}
                 >
                   <X size={12} />
@@ -429,7 +430,7 @@ function ModelCatalogSection({
           <input
             type="text"
             value={draftModel}
-            placeholder="输入模型 ID（多个可用逗号分隔），如 glm-4.5, qwen3-coder-plus"
+            placeholder={L('输入模型 ID（多个可用逗号分隔），如 glm-4.5, qwen3-coder-plus', 'Model IDs, comma separated, e.g. glm-4.5, qwen3-coder-plus')}
             onChange={(e) => setDraftModel(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
@@ -439,7 +440,7 @@ function ModelCatalogSection({
             }}
           />
           <button type="button" disabled={!draftModel.trim()} onClick={addModel}>
-            添加模型
+            {L('添加模型', 'Add model')}
           </button>
           <button
             type="button"
@@ -449,12 +450,12 @@ function ModelCatalogSection({
               setDraftModel('');
             }}
           >
-            取消
+            {L('取消', 'Cancel')}
           </button>
         </div>
       ) : (
         <button type="button" className="gateway-add-btn" onClick={() => setAdding(true)}>
-          <Plus size={14} /> 添加模型
+          <Plus size={14} /> {L('添加模型', 'Add model')}
         </button>
       )}
     </div>
@@ -503,23 +504,23 @@ export function NewTask({
     });
   };
   return (
-    <Modal title="新建开发任务" close={close}>
+    <Modal title={L('新建开发任务', 'New task')} close={close}>
       <form onSubmit={submit} {...dz.dropProps}>
         <p className="muted">{project.name}</p>
         <label>
-          任务名称
+          {L('任务名称', 'Task name')}
           <input
             autoFocus
             required
             maxLength={160}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="例如，修复 CSV 空行导入"
+            placeholder={L('例如，修复 CSV 空行导入', 'For example, fix blank lines in CSV imports')}
           />
         </label>
         <label>
           <span className="label-row">
-            <span>开发目标</span>
+            <span>{L('开发目标', 'Goal')}</span>
             <AttachmentPickerButton
               disabled={f.busy}
               staging={dz.staging}
@@ -538,17 +539,17 @@ export function NewTask({
             onPaste={dz.onPaste}
             onChange={(e) => setGoal(e.target.value)}
             rows={3}
-            placeholder="描述要完成的改动和约束（支持直接粘贴截图或文件）"
+            placeholder={L('描述要完成的改动和约束（支持直接粘贴截图或文件）', 'Describe the change and its constraints (you can paste screenshots or files)')}
           />
         </label>
         <label>
-          验收条件
+          {L('验收条件', 'Acceptance checks')}
           <textarea
             required
             value={accept}
             onChange={(e) => setAccept(e.target.value)}
             rows={3}
-            placeholder="哪些结果或测试能证明任务完成？"
+            placeholder={L('哪些结果或测试能证明任务完成？', 'Which results or tests prove the task is done?')}
           />
         </label>
         {f.error && (
@@ -558,10 +559,10 @@ export function NewTask({
         )}
         <div className="actions end">
           <button type="button" onClick={close}>
-            取消
+            {L('取消', 'Cancel')}
           </button>
           <button className="primary" disabled={f.busy}>
-            创建任务
+            {L('创建任务', 'Create task')}
           </button>
         </div>
       </form>
@@ -592,20 +593,20 @@ export function HistoryForm({ p, close }: { p: Project; close: () => void }) {
     };
   }, [p.id, iteration]);
   return (
-    <Modal title="导入项目历史" close={close}>
-      <p className="muted">匹配当前工作目录的本地会话，勾选后加入接手资料。</p>
+    <Modal title={L('导入项目历史', 'Import project history')} close={close}>
+      <p className="muted">{L('匹配当前工作目录的本地会话，勾选后加入接手资料。', 'Local chats that match this folder. Selected chats are added to the handoff context.')}</p>
       <div className="path">
         <FolderOpen size={15} />
         {p.path}
       </div>
       {loadError ? (
         <div className="error">
-          {loadError} <button onClick={() => setIteration((n) => n + 1)}>重试</button>
+          {loadError} <button onClick={() => setIteration((n) => n + 1)}>{L('重试', 'Retry')}</button>
         </div>
       ) : items === null ? (
-        <div className="empty">正在匹配本地会话…</div>
+        <div className="empty">{L('正在匹配本地会话…', 'Matching local chats…')}</div>
       ) : items.length === 0 ? (
-        <Empty title="当前目录没有匹配的会话">可以直接创建任务，从今天的进度开始。</Empty>
+        <Empty title={L('当前目录没有匹配的会话', 'No chats match this folder')}>{L('可以直接创建任务，从今天的进度开始。', 'You can create a task and start from today\'s progress.')}</Empty>
       ) : (
         <div className="history-list">
           {items.map((h) => (
@@ -623,8 +624,8 @@ export function HistoryForm({ p, close }: { p: Project; close: () => void }) {
               <span>
                 <strong>{h.title}</strong>
                 <small>
-                  {providerLabels[h.source]} · {time(h.time, true)}
-                  {h.selected ? ' · 已导入' : ''}
+                  {PROV[h.source].name()} · {time(h.time, true)}
+                  {h.selected ? L(' · 已导入', ' · imported') : ''}
                 </small>
               </span>
             </label>
@@ -633,7 +634,7 @@ export function HistoryForm({ p, close }: { p: Project; close: () => void }) {
       )}
       {f.error && <p className="error">{f.error}</p>}
       <div className="actions end">
-        <button onClick={close}>返回项目</button>
+        <button onClick={close}>{L('返回项目', 'Back to project')}</button>
         <button
           className="primary"
           disabled={!chosen.length || f.busy}
@@ -645,140 +646,7 @@ export function HistoryForm({ p, close }: { p: Project; close: () => void }) {
           }
         >
           <History size={15} />
-          导入所选{chosen.length ? ' (' + chosen.length + ')' : ''}
-        </button>
-      </div>
-    </Modal>
-  );
-}
-
-export function RouteForm({
-  p,
-  accounts,
-  close,
-  saved,
-}: {
-  p: Project;
-  accounts: Account[];
-  close: () => void;
-  saved: () => Promise<void>;
-}) {
-  const [selected, setRoute] = useState(p.route);
-  const route = selected.filter((id) => accounts.some((a) => a.id === id));
-  const f = useForm();
-  const findAccount = (id: string) => accounts.find((a) => a.id === id)!;
-  const change = (i: number, delta: number) => {
-    const list = [...route];
-    [list[i], list[i + delta]] = [list[i + delta], list[i]];
-    setRoute(list);
-  };
-  const nativeAccounts = accounts.filter((a) => a.connection === 'native');
-  const apiAccounts = accounts.filter((a) => a.connection === 'api');
-  const addNativeProvider = (v: Provider) => {
-    const target = nativeAccounts.find((a) => a.provider === v);
-    if (target) setRoute([...route, target.id]);
-  };
-  const addAccountById = (id: string) => {
-    if (!route.includes(id)) setRoute([...route, id]);
-  };
-  return (
-    <Modal title="项目接手顺序" close={close}>
-      <p className="muted">
-        从上到下按顺序自动接手。每家官方订阅选择一个身份；第三方模型提供商与公司自部署 API
-        可添加多个，并可自由排在任意顺位（如内网模型优先或按量 API 兜底）。
-      </p>
-      <div className="route-list">
-        {route.map((id, i) => {
-          const current = findAccount(id);
-          const options =
-            current.connection === 'native'
-              ? nativeAccounts.filter((a) => a.provider === current.provider)
-              : apiAccounts.filter((a) => a.id === id || !route.includes(a.id));
-          return (
-            <div className="route-row" key={id}>
-              <span className="number">{i + 1}</span>
-              <Mark provider={current.provider} />
-              <select
-                aria-label={'接手账号 ' + (i + 1)}
-                value={id}
-                onChange={(e) => {
-                  const nextId = e.target.value;
-                  setRoute(route.map((x, n) => (n === i ? nextId : x)));
-                }}
-              >
-                {options.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.label}
-                    {a.model ? ` (${a.model})` : ''} · {accountStatus(a)}
-                  </option>
-                ))}
-              </select>
-              <button
-                className="icon-button"
-                aria-label="上移"
-                disabled={i === 0}
-                onClick={() => change(i, -1)}
-              >
-                <ArrowUp size={15} />
-              </button>
-              <button
-                className="icon-button"
-                aria-label="下移"
-                disabled={i === route.length - 1}
-                onClick={() => change(i, 1)}
-              >
-                <ArrowDown size={15} />
-              </button>
-              <button
-                className="text"
-                onClick={() => setRoute((old) => old.filter((x) => x !== id))}
-              >
-                移除
-              </button>
-            </div>
-          );
-        })}
-      </div>
-      <div className="actions">
-        {officialProviders
-          .filter(
-            (v) =>
-              nativeAccounts.some((a) => a.provider === v) &&
-              !route.some((id) => {
-                const a = findAccount(id);
-                return a.connection === 'native' && a.provider === v;
-              }),
-          )
-          .map((v) => (
-            <button key={v} onClick={() => addNativeProvider(v)}>
-              ＋ {providerLabels[v]}
-              {v === 'deepseek' ? ' Harness' : ''}
-            </button>
-          ))}
-        {apiAccounts
-          .filter((a) => !route.includes(a.id))
-          .map((a) => (
-            <button key={a.id} onClick={() => addAccountById(a.id)}>
-              ＋ {a.label}
-              {a.provider === 'deepseek' ? ' API' : ''}
-            </button>
-          ))}
-      </div>
-      {f.error && <p className="error">{f.error}</p>}
-      <div className="actions end">
-        <button onClick={close}>取消</button>
-        <button
-          className="primary"
-          disabled={f.busy || !route.length}
-          onClick={() =>
-            f.run(async () => {
-              await call({ type: 'project.route', projectId: p.id, route });
-              await saved();
-              close();
-            })
-          }
-        >
-          保存顺序
+          {L('导入所选', 'Import selected')}{chosen.length ? ' (' + chosen.length + ')' : ''}
         </button>
       </div>
     </Modal>
@@ -786,7 +654,7 @@ export function RouteForm({
 }
 
 function uniqueLabel(accounts: Account[], base: string) {
-  let suggestion = base || '自定义 API',
+  let suggestion = base || L('自定义 API', 'Custom API'),
     n = 1;
   while (accounts.some((a) => a.label.toLowerCase() === suggestion.toLowerCase())) {
     suggestion = base + ' ' + ++n;
@@ -873,17 +741,17 @@ export function AddAccount({
   };
 
   const existing = accounts.filter((a) => a.provider === provider);
-  const officialSuggestion = uniqueLabel(accounts, providerLabels[provider]);
+  const officialSuggestion = uniqueLabel(accounts, PROV[provider].name());
   const activePreset = presets.find((x) => x.id === gw.presetId);
   const gatewaySuggestion = uniqueLabel(
     accounts,
-    tab === 'preset' ? activePreset?.name.split('（')[0] || gw.presetId : gw.presetId || '自定义 API',
+    tab === 'preset' ? activePreset?.name.split('（')[0] || gw.presetId : gw.presetId || L('自定义 API', 'Custom API'),
   );
   const resolvedEndpoint = previewEndpoint(gw.baseUrl, gw.wireProtocol, gw.model);
 
   return (
-    <Modal title="添加账号" close={close}>
-      <div className="mode-seg" role="tablist" aria-label="账号连接类型">
+    <Modal title={L('添加账号', 'Add account')} close={close}>
+      <div className="mode-seg" role="tablist" aria-label={L('账号连接类型', 'Account connection type')}>
         <button
           type="button"
           role="tab"
@@ -891,7 +759,7 @@ export function AddAccount({
           className={tab === 'official' ? 'active' : ''}
           onClick={() => switchTab('official')}
         >
-          官方客户端
+          {L('官方客户端', 'Official client')}
         </button>
         <button
           type="button"
@@ -900,7 +768,7 @@ export function AddAccount({
           className={tab === 'preset' ? 'active' : ''}
           onClick={() => switchTab('preset')}
         >
-          第三方模型提供商
+          {L('第三方模型提供商', 'Model provider')}
         </button>
         <button
           type="button"
@@ -909,7 +777,7 @@ export function AddAccount({
           className={tab === 'custom' ? 'active' : ''}
           onClick={() => switchTab('custom')}
         >
-          自定义模型 API
+          {L('自定义模型 API', 'Custom model API')}
         </button>
       </div>
 
@@ -929,9 +797,9 @@ export function AddAccount({
           }}
         >
           <label>
-            服务
+            {L('服务', 'Provider')}
             <select
-              aria-label="服务"
+              aria-label={L('服务', 'Provider')}
               value={provider}
               onChange={(e) => {
                 setProvider(e.target.value as Provider);
@@ -941,13 +809,13 @@ export function AddAccount({
             >
               {officialProviders.map((p) => (
                 <option key={p} value={p}>
-                  {providerLabels[p]}
+                  {PROV[p].name()}
                 </option>
               ))}
             </select>
           </label>
           <label>
-            账号名称
+            {L('账号名称', 'Account name')}
             <input
               autoFocus
               maxLength={64}
@@ -958,22 +826,22 @@ export function AddAccount({
           </label>
           {provider === 'deepseek' && (
             <label>
-              连接方式
+              {L('连接方式', 'Connection')}
               <select
                 value={connection}
                 onChange={(e) => setConnection(e.target.value as Account['connection'])}
               >
                 <option value="native">DeepSeek Harness</option>
-                <option value="api">开放平台 API（按量计费）</option>
+                <option value="api">{L('开放平台 API（按量计费）', 'Platform API (metered)')}</option>
               </select>
             </label>
           )}
           <p className="muted">
             {connection === 'api'
-              ? '密钥保存在本机的系统凭据库。'
+              ? L('密钥保存在本机的系统凭据库。', 'The key is stored in the system keychain on this computer.')
               : existing.some((a) => a.localProfile && a.connection === 'native')
-              ? '此账号使用独立登录目录。添加后，在它的官方登录页选择对应身份。'
-              : '此账号将核对本机官方客户端的当前登录。'}
+              ? L('此账号使用独立登录目录。添加后，在它的官方登录页选择对应身份。', 'This account uses its own sign-in profile. After adding it, choose the identity on the provider\'s sign-in page.')
+              : L('此账号将核对本机官方客户端的当前登录。', 'This account checks the official client\'s current sign-in on this computer.')}
           </p>
           {f.error && (
             <p role="alert" className="error">
@@ -982,10 +850,10 @@ export function AddAccount({
           )}
           <div className="actions end">
             <button type="button" onClick={close}>
-              取消
+              {L('取消', 'Cancel')}
             </button>
             <button disabled={f.busy} className="primary">
-              添加并设置
+              {L('添加并设置', 'Add and set up')}
             </button>
           </div>
         </form>
@@ -1017,8 +885,8 @@ export function AddAccount({
         >
           <p className="muted">
             {tab === 'preset'
-              ? '从内置目录中选择 OpenAI、Anthropic、智谱 GLM、Kimi、硅基流动等提供商，填入 API 密钥即可使用。'
-              : '连接三方中转站、公司自部署服务（vLLM / Ollama / OneAPI）或其他兼容 OpenAI / Anthropic / Gemini 协议的接口。'}
+              ? L('从内置目录中选择 OpenAI、Anthropic、智谱 GLM、Kimi、硅基流动等提供商，填入 API 密钥即可使用。', 'Choose OpenAI, Anthropic, Zhipu GLM, Kimi, SiliconFlow or another built-in provider and enter an API key.')
+              : L('连接三方中转站、公司自部署服务（vLLM / Ollama / OneAPI）或其他兼容 OpenAI / Anthropic / Gemini 协议的接口。', 'Connect a relay, a self-hosted service (vLLM / Ollama / OneAPI) or any endpoint compatible with the OpenAI, Anthropic or Gemini protocol.')}
           </p>
 
           {tab === 'custom' && (
@@ -1029,7 +897,7 @@ export function AddAccount({
                     rows={3}
                     value={snippet}
                     placeholder={
-                      '粘贴 curl 命令、.env 环境变量（如 ANTHROPIC_BASE_URL=...）或 JSON 配置，自动填充下方字段'
+                      L('粘贴 curl 命令、.env 环境变量（如 ANTHROPIC_BASE_URL=...）或 JSON 配置，自动填充下方字段', 'Paste a curl command, .env variables (such as ANTHROPIC_BASE_URL=...) or JSON config to fill the fields below')
                     }
                     onChange={(e) => setSnippet(e.target.value)}
                   />
@@ -1040,7 +908,7 @@ export function AddAccount({
                       onClick={() => {
                         const parsed = parseConnectionSnippet(snippet);
                         if (!parsed) {
-                          f.setError('未能从粘贴内容中识别出 API 地址、密钥或模型字段');
+                          f.setError(L('未能从粘贴内容中识别出 API 地址、密钥或模型字段', "Couldn't find an API address, key or model in what you pasted"));
                           return;
                         }
                         f.setError('');
@@ -1063,11 +931,11 @@ export function AddAccount({
                         });
                         setPasteOpen(false);
                         setSnippet('');
-                        setFeedback('已自动识别并填入配置字段');
+                        setFeedback(L('已自动识别并填入配置字段', 'Fields filled from what you pasted'));
                       }}
                     >
                       <Check size={14} />
-                      解析并填入
+                      {L('解析并填入', 'Parse and fill')}
                     </button>
                     <button
                       type="button"
@@ -1077,7 +945,7 @@ export function AddAccount({
                         setSnippet('');
                       }}
                     >
-                      收起
+                      {L('收起', 'Collapse')}
                     </button>
                   </div>
                 </div>
@@ -1088,7 +956,7 @@ export function AddAccount({
                   onClick={() => setPasteOpen(true)}
                 >
                   <ClipboardPaste size={14} />
-                  粘贴 curl / 环境变量一键填表
+                  {L('粘贴 curl / 环境变量一键填表', 'Fill from curl / environment variables')}
                 </button>
               )}
             </div>
@@ -1097,9 +965,9 @@ export function AddAccount({
           {tab === 'preset' ? (
             <>
               <label>
-                提供商
+                {L('提供商', 'Provider')}
                 <select
-                  aria-label="提供商"
+                  aria-label={L('提供商', 'Provider')}
                   value={gw.presetId}
                   onChange={(e) => selectPreset(e.target.value)}
                 >
@@ -1111,13 +979,13 @@ export function AddAccount({
                 </select>
                 {activePreset && (
                   <small className="field-hint">
-                    默认协议：{wireProtocolLabels[activePreset.wireProtocol]} ·{' '}
+                    {L('默认协议：', 'Default protocol: ')}{wireProtocolLabels[activePreset.wireProtocol]} ·{' '}
                     {activePreset.baseUrl}
                   </small>
                 )}
               </label>
               <label>
-                显示名称
+                {L('显示名称', 'Display name')}
                 <input
                   maxLength={64}
                   placeholder={gatewaySuggestion}
@@ -1129,7 +997,7 @@ export function AddAccount({
           ) : (
             <>
               <label>
-                Provider ID（可选）
+                {L('Provider ID（可选）', 'Provider ID (optional)')}
                 <input
                   maxLength={48}
                   placeholder="acme-gateway"
@@ -1137,11 +1005,11 @@ export function AddAccount({
                   onChange={(e) => setGw({ ...gw, presetId: e.target.value })}
                 />
                 <small className="field-hint">
-                  以小写字母开头的标识，用于标识中转站或公司内部网关。
+                  {L('以小写字母开头的标识，用于标识中转站或公司内部网关。', 'An identifier starting with a lowercase letter, for a relay or an internal gateway.')}
                 </small>
               </label>
               <label>
-                显示名称
+                {L('显示名称', 'Display name')}
                 <input
                   required={!gatewaySuggestion}
                   maxLength={64}
@@ -1151,7 +1019,7 @@ export function AddAccount({
                 />
               </label>
               <label>
-                API 地址
+                {L('API 地址', 'API address')}
                 <input
                   required
                   type="text"
@@ -1169,15 +1037,15 @@ export function AddAccount({
                 />
                 {resolvedEndpoint && (
                   <small className="endpoint-preview">
-                    实际请求：POST {resolvedEndpoint}
-                    {gw.baseUrl.trim().endsWith('#') ? '（已锁定精确路径）' : ''}
+                    {L('实际请求：POST', 'Request: POST')} {resolvedEndpoint}
+                    {gw.baseUrl.trim().endsWith('#') ? L('（已锁定精确路径）', ' (exact path locked)') : ''}
                   </small>
                 )}
               </label>
               <label>
-                API 协议
+                {L('API 协议', 'API protocol')}
                 <select
-                  aria-label="API 协议"
+                  aria-label={L('API 协议', 'API protocol')}
                   value={gw.wireProtocol}
                   onChange={(e) => {
                     setProtocolTouched(true);
@@ -1195,16 +1063,16 @@ export function AddAccount({
           )}
 
           <label>
-            API 密钥
+            {L('API 密钥', 'API key')}
             <input
               type="password"
               autoComplete="off"
               placeholder={
                 gw.allowEmptyKey
-                  ? '免密钥连接已启用（如有密钥仍可填写）'
+                  ? L('免密钥连接已启用（如有密钥仍可填写）', 'Keyless connection is on (you can still enter a key)')
                   : activePreset?.envHint
-                  ? `输入 API 密钥（如 ${activePreset.envHint}）`
-                  : '输入 API 密钥'
+                  ? L('输入 API 密钥（如 ' + activePreset.envHint + '）', 'Enter API key (e.g. ' + activePreset.envHint + ')')
+                  : L('输入 API 密钥', 'Enter API key')
               }
               value={gw.key}
               onChange={(e) => setGw({ ...gw, key: e.target.value })}
@@ -1217,15 +1085,15 @@ export function AddAccount({
               checked={gw.allowEmptyKey}
               onChange={(e) => setGw({ ...gw, allowEmptyKey: e.target.checked })}
             />
-            <span>内网 / 本地免密钥网关（允许不填 API 密钥直接连接）</span>
+            <span>{L('内网 / 本地免密钥网关（允许不填 API 密钥直接连接）', 'Internal / local keyless gateway (connect without an API key)')}</span>
           </label>
 
           <details className="email-binding">
-            <summary>自定义设置（接口地址覆盖、请求头与执行器）</summary>
+            <summary>{L('自定义设置（接口地址覆盖、请求头与执行器）', 'Custom settings (endpoint override, headers and executor)')}</summary>
             {tab === 'preset' && (
               <>
                 <label>
-                  API 地址
+                  {L('API 地址', 'API address')}
                   <input
                     type="text"
                     placeholder={activePreset?.baseUrl || 'https://...'}
@@ -1233,11 +1101,11 @@ export function AddAccount({
                     onChange={(e) => setGw({ ...gw, baseUrl: e.target.value })}
                   />
                   {resolvedEndpoint && (
-                    <small className="endpoint-preview">实际请求：POST {resolvedEndpoint}</small>
+                    <small className="endpoint-preview">{L('实际请求：POST', 'Request: POST')} {resolvedEndpoint}</small>
                   )}
                 </label>
                 <label>
-                  API 协议
+                  {L('API 协议', 'API protocol')}
                   <select
                     value={gw.wireProtocol}
                     onChange={(e) =>
@@ -1254,7 +1122,7 @@ export function AddAccount({
               </>
             )}
             <label>
-              自定义请求头（可选，每行一项 Header: Value）
+              {L('自定义请求头（可选，每行一项 Header: Value）', 'Custom headers (optional, one Header: Value per line)')}
               <textarea
                 rows={2}
                 placeholder={'X-Company-Gateway: dev\nCF-Access-Client-Id: ...'}
@@ -1263,13 +1131,13 @@ export function AddAccount({
               />
             </label>
             <label>
-              任务执行器
+              {L('任务执行器', 'Task executor')}
               <select
                 value={gw.runtimeMode}
                 onChange={(e) => setGw({ ...gw, runtimeMode: e.target.value as RuntimeMode })}
               >
-                <option value="builtin">内置原生执行器（推荐 · 零外部 CLI 依赖）</option>
-                <option value="cli">复用本机 CLI（Anthropic 走 Claude Code / OpenAI 走 Codex）</option>
+                <option value="builtin">{L('内置原生执行器（推荐 · 零外部 CLI 依赖）', 'Built-in executor (recommended · no external CLI)')}</option>
+                <option value="cli">{L('复用本机 CLI（Anthropic 走 Claude Code / OpenAI 走 Codex）', 'Reuse a local CLI (Anthropic via Claude Code / OpenAI via Codex)')}</option>
               </select>
             </label>
           </details>
@@ -1292,16 +1160,16 @@ export function AddAccount({
 
           {projectCount > 0 && (
             <label>
-              加入现有 {projectCount} 个本地项目的接手顺序
+              {L('加入现有 ' + projectCount + ' 个本地项目的接手顺序', 'Add to the handoff order of ' + projectCount + ' existing projects')}
               <select
                 value={gw.joinProjects}
                 onChange={(e) =>
                   setGw({ ...gw, joinProjects: e.target.value as GatewayDraft['joinProjects'] })
                 }
               >
-                <option value="append">排在队尾作为兜底接手（推荐）</option>
-                <option value="prepend">排在首位作为主力执行</option>
-                <option value="">暂不自动加入项目路由</option>
+                <option value="append">{L('排在队尾作为兜底接手（推荐）', 'Add last, as a fallback (recommended)')}</option>
+                <option value="prepend">{L('排在首位作为主力执行', 'Add first, as the main account')}</option>
+                <option value="">{L('暂不自动加入项目路由', 'Don\'t add to projects yet')}</option>
               </select>
             </label>
           )}
@@ -1318,10 +1186,10 @@ export function AddAccount({
           )}
           <div className="actions end">
             <button type="button" onClick={close}>
-              取消
+              {L('取消', 'Cancel')}
             </button>
             <button disabled={f.busy} className="primary">
-              保存连接
+              {L('保存连接', 'Save connection')}
             </button>
           </div>
         </form>
@@ -1399,13 +1267,13 @@ export function AccountForm({
         setFeedback(
           result.state === 'ready'
             ? result.buckets.length
-              ? '已核对账号，显示 ' + result.buckets.length + ' 个额度窗口。'
-              : '已核对连接，网关状态正常。'
+              ? L('已核对账号，显示 ', 'Account checked, showing ') + result.buckets.length + L(' 个额度窗口。', ' quota windows.')
+              : L('已核对连接，网关状态正常。', 'Connection checked; the gateway is working.')
             : result.detail,
         );
       } else {
         const res = await call<unknown>({ type, accountId: a.id });
-        setFeedback(typeof res === 'string' ? res : '设置已保存');
+        setFeedback(typeof res === 'string' ? res : L('设置已保存', 'Settings saved'));
       }
       onChange();
     });
@@ -1414,7 +1282,7 @@ export function AccountForm({
   const resolvedEndpoint = previewEndpoint(gw.baseUrl, gw.wireProtocol, gw.model);
 
   return (
-    <Modal title={a.label + ' 账号设置'} close={close}>
+    <Modal title={a.label + L(' 账号设置', ' settings')} close={close}>
       <div className="account-identity">
         <Mark provider={a.provider} />
         <span>
@@ -1422,11 +1290,11 @@ export function AccountForm({
             {a.provider === 'gateway' ? a.label : a.identity || a.label}{' '}
             {a.provider === 'gateway' && (
               <span className="tag">
-                {a.gatewayMode === 'preset' ? activePreset?.name || a.presetId : '自定义'}
+                {a.gatewayMode === 'preset' ? activePreset?.name || a.presetId : L('自定义', 'Custom')}
               </span>
             )}
           </strong>
-          <small>{a.detail || '首次使用前请核对连接'}</small>
+          <small>{a.detail || L('首次使用前请核对连接', 'Check the connection before first use')}</small>
         </span>
         <AccountBadge a={a} />
       </div>
@@ -1452,12 +1320,12 @@ export function AccountForm({
               });
               setGw((old) => ({ ...old, key: '' }));
               setClearingKey(false);
-              setFeedback('接口配置已保存并完成核对');
+              setFeedback(L('接口配置已保存并完成核对', 'Endpoint saved and checked'));
               onChange();
             });
           }}
         >
-          <div className="mode-seg" role="tablist" aria-label="模型提供商模式">
+          <div className="mode-seg" role="tablist" aria-label={L('模型提供商模式', 'Model provider mode')}>
             <button
               type="button"
               role="tab"
@@ -1474,7 +1342,7 @@ export function AccountForm({
                 }));
               }}
             >
-              第三方模型提供商
+              {L('第三方模型提供商', 'Model provider')}
             </button>
             <button
               type="button"
@@ -1483,13 +1351,13 @@ export function AccountForm({
               className={gw.mode === 'custom' ? 'active' : ''}
               onClick={() => setGw((old) => ({ ...old, mode: 'custom' }))}
             >
-              自定义模型 API
+              {L('自定义模型 API', 'Custom model API')}
             </button>
           </div>
 
           {gw.mode === 'preset' ? (
             <label>
-              提供商
+              {L('提供商', 'Provider')}
               <select
                 value={gw.presetId}
                 onChange={(e) => {
@@ -1518,7 +1386,7 @@ export function AccountForm({
             </label>
           ) : (
             <label>
-              Provider ID（可选）
+              {L('Provider ID（可选）', 'Provider ID (optional)')}
               <input
                 maxLength={48}
                 placeholder="acme-gateway"
@@ -1529,7 +1397,7 @@ export function AccountForm({
           )}
 
           <label>
-            API 地址
+            {L('API 地址', 'API address')}
             <input
               required
               type="text"
@@ -1539,14 +1407,14 @@ export function AccountForm({
             />
             {resolvedEndpoint && (
               <small className="endpoint-preview">
-                实际请求：POST {resolvedEndpoint}
-                {gw.baseUrl.trim().endsWith('#') ? '（已锁定精确路径）' : ''}
+                {L('实际请求：POST', 'Request: POST')} {resolvedEndpoint}
+                {gw.baseUrl.trim().endsWith('#') ? L('（已锁定精确路径）', ' (exact path locked)') : ''}
               </small>
             )}
           </label>
 
           <label>
-            API 协议
+            {L('API 协议', 'API protocol')}
             <select
               value={gw.wireProtocol}
               onChange={(e) => setGw({ ...gw, wireProtocol: e.target.value as WireProtocol })}
@@ -1562,8 +1430,8 @@ export function AccountForm({
           <label>
             <span className="label-row">
               <span>
-                API 密钥{' '}
-                {a.hasKey && <small className="muted">（已存入系统凭据库，留空保持不变）</small>}
+                {L('API 密钥', 'API key')}{' '}
+                {a.hasKey && <small className="muted">{L('（已存入系统凭据库，留空保持不变）', ' (stored in the system keychain; leave blank to keep it)')}</small>}
               </span>
               {a.hasKey && !clearingKey && (
                 <button
@@ -1571,14 +1439,14 @@ export function AccountForm({
                   className="text danger-text"
                   onClick={() => setClearingKey(true)}
                 >
-                  清除已存密钥
+                  {L('清除已存密钥', 'Remove saved key')}
                 </button>
               )}
             </span>
             <input
               type="password"
               autoComplete="off"
-              placeholder={a.hasKey ? '输入新密钥以替换现有密钥' : '输入 API 密钥'}
+              placeholder={a.hasKey ? L('输入新密钥以替换现有密钥', 'Enter a new key to replace the saved one') : L('输入 API 密钥', 'Enter API key')}
               value={gw.key}
               onChange={(e) => setGw({ ...gw, key: e.target.value })}
             />
@@ -1586,7 +1454,7 @@ export function AccountForm({
 
           {clearingKey && (
             <div className="actions">
-              <small className="muted">确定从系统凭据库删除该账号的 API 密钥？</small>
+              <small className="muted">{L('确定从系统凭据库删除该账号的 API 密钥？', 'Remove this account\'s API key from the system keychain?')}</small>
               <button
                 type="button"
                 className="danger"
@@ -1608,15 +1476,15 @@ export function AccountForm({
                       clearKey: true,
                     });
                     setClearingKey(false);
-                    setFeedback('已从系统凭据库清除 API 密钥');
+                    setFeedback(L('已从系统凭据库清除 API 密钥', 'API key removed from the system keychain'));
                     onChange();
                   })
                 }
               >
-                确认清除密钥
+                {L('确认清除密钥', 'Remove key')}
               </button>
               <button type="button" className="text" onClick={() => setClearingKey(false)}>
-                取消
+                {L('取消', 'Cancel')}
               </button>
             </div>
           )}
@@ -1627,13 +1495,13 @@ export function AccountForm({
               checked={gw.allowEmptyKey}
               onChange={(e) => setGw({ ...gw, allowEmptyKey: e.target.checked })}
             />
-            <span>内网 / 本地免密钥网关（允许不配置 API 密钥）</span>
+            <span>{L('内网 / 本地免密钥网关（允许不配置 API 密钥）', 'Internal / local keyless gateway (no API key needed)')}</span>
           </label>
 
           <details className="email-binding">
-            <summary>高级设置（自定义请求头与执行器模式）</summary>
+            <summary>{L('高级设置（自定义请求头与执行器模式）', 'Advanced (custom headers and executor)')}</summary>
             <label>
-              自定义请求头（可选，每行一项 Header: Value）
+              {L('自定义请求头（可选，每行一项 Header: Value）', 'Custom headers (optional, one Header: Value per line)')}
               <textarea
                 rows={2}
                 placeholder={'X-Company-Gateway: dev\nCF-Access-Client-Id: ...'}
@@ -1642,13 +1510,13 @@ export function AccountForm({
               />
             </label>
             <label>
-              任务执行器
+              {L('任务执行器', 'Task executor')}
               <select
                 value={gw.runtimeMode}
                 onChange={(e) => setGw({ ...gw, runtimeMode: e.target.value as RuntimeMode })}
               >
-                <option value="builtin">内置原生执行器（推荐 · 零外部依赖）</option>
-                <option value="cli">复用本机 CLI（Anthropic 走 Claude Code / OpenAI 走 Codex）</option>
+                <option value="builtin">{L('内置原生执行器（推荐 · 零外部依赖）', 'Built-in executor (recommended · no external dependencies)')}</option>
+                <option value="cli">{L('复用本机 CLI（Anthropic 走 Claude Code / OpenAI 走 Codex）', 'Reuse a local CLI (Anthropic via Claude Code / OpenAI via Codex)')}</option>
               </select>
             </label>
           </details>
@@ -1673,16 +1541,16 @@ export function AccountForm({
           <div className="actions">
             <button className="primary" disabled={f.busy}>
               <Check size={15} />
-              保存网关配置
+              {L('保存网关配置', 'Save gateway settings')}
             </button>
             {gw.runtimeMode === 'cli' && (
               <button type="button" disabled={f.busy} onClick={() => act('account.executable')}>
-                选择本机 CLI 执行器
+                {L('选择本机 CLI 执行器', 'Choose local CLI executor')}
               </button>
             )}
             <button type="button" disabled={f.busy} onClick={() => act('account.refresh')}>
               <RefreshCw size={15} />
-              核对连接与余额
+              {L('核对连接与余额', 'Check connection and balance')}
             </button>
           </div>
           {a.executable && gw.runtimeMode === 'cli' && <p className="path">{a.executable}</p>}
@@ -1691,16 +1559,16 @@ export function AccountForm({
         <>
           <p className="muted">
             {a.connection === 'api'
-              ? '独立 API 密钥'
+              ? L('独立 API 密钥', 'Separate API key')
               : local
-              ? '本机登录 · 跟随官方客户端当前身份'
-              : '独立登录 · 此账号专用配置目录'}
+              ? L('本机登录 · 跟随官方客户端当前身份', 'Local sign-in · follows the official client\'s current identity')
+              : L('独立登录 · 此账号专用配置目录', 'Separate sign-in · a profile for this account only')}
           </p>
           {a.provider === 'deepseek' && (
             <label>
-              连接方式
+              {L('连接方式', 'Connection')}
               <select
-                aria-label="DeepSeek 连接方式"
+                aria-label={L('DeepSeek 连接方式', 'DeepSeek connection')}
                 value={a.connection}
                 disabled={f.busy}
                 onChange={(e) => {
@@ -1712,8 +1580,8 @@ export function AccountForm({
                   });
                 }}
               >
-                <option value="native">使用本机 DeepSeek Harness</option>
-                <option value="api">使用开放平台 API Key（按量计费）</option>
+                <option value="native">{L('使用本机 DeepSeek Harness', 'Use DeepSeek Harness on this computer')}</option>
+                <option value="api">{L('使用开放平台 API Key（按量计费）', 'Use a platform API key (metered)')}</option>
               </select>
             </label>
           )}
@@ -1725,7 +1593,7 @@ export function AccountForm({
                   onClick={() => f.run(() => call({ type: 'account.openDesktop', accountId: a.id }))}
                 >
                   <FolderOpen size={15} />
-                  打开 {a.provider === 'claude' ? 'Claude Desktop' : 'DeepSeek Harness'}
+                  {L('打开', 'Open')} {a.provider === 'claude' ? 'Claude Desktop' : 'DeepSeek Harness'}
                 </button>
               </div>
             )}
@@ -1734,7 +1602,7 @@ export function AccountForm({
               !local && (
                 <button disabled={f.busy} onClick={() => act('account.login')}>
                   <LogIn size={15} />
-                  独立登录 Harness
+                  {L('独立登录 Harness', 'Sign in to Harness separately')}
                 </button>
               )
             ) : (
@@ -1744,7 +1612,7 @@ export function AccountForm({
                   f.run(async () => {
                     await call({ type: 'account.key', accountId: a.id, key });
                     setKey('');
-                    setFeedback('密钥已保存至系统凭据库');
+                    setFeedback(L('密钥已保存至系统凭据库', 'Key saved to the system keychain'));
                     onChange();
                   });
                 }}
@@ -1761,7 +1629,7 @@ export function AccountForm({
                 </label>
                 <button disabled={!key || f.busy}>
                   <KeyRound size={15} />
-                  保存至系统凭据库
+                  {L('保存至系统凭据库', 'Save to system keychain')}
                 </button>
               </form>
             )
@@ -1769,19 +1637,19 @@ export function AccountForm({
             <>
               {a.provider === 'gemini' && (
                 <details className="email-binding">
-                  <summary>指定这张卡片使用的 Google 邮箱（可选）</summary>
+                  <summary>{L('指定这张卡片使用的 Google 邮箱（可选）', 'Google email for this account (optional)')}</summary>
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
                       f.run(async () => {
                         await call({ type: 'account.bind', accountId: a.id, identity: id });
-                        setFeedback('邮箱已绑定');
+                        setFeedback(L('邮箱已绑定', 'Email linked'));
                         onChange();
                       });
                     }}
                   >
                     <label>
-                      Google 邮箱
+                      {L('Google 邮箱', 'Google email')}
                       <input
                         type="email"
                         value={id}
@@ -1791,7 +1659,7 @@ export function AccountForm({
                     </label>
                     <button disabled={f.busy || !id || a.identity === id}>
                       <Check size={15} />
-                      绑定邮箱
+                      {L('绑定邮箱', 'Link email')}
                     </button>
                   </form>
                 </details>
@@ -1800,15 +1668,15 @@ export function AccountForm({
                 <button disabled={f.busy} onClick={() => act('account.login')}>
                   <LogIn size={15} />
                   {a.provider === 'claude'
-                    ? '授权 Claude Code 后台运行'
+                    ? L('授权 Claude Code 后台运行', 'Authorize Claude Code to run in the background')
                     : local
-                    ? '官方登录'
-                    : '在独立目录登录'}
+                    ? L('官方登录', 'Sign in')
+                    : L('在独立目录登录', 'Sign in with a separate profile')}
                 </button>
                 {a.provider === 'codex' || a.provider === 'gemini' || a.provider === 'claude' ? (
                   <button disabled={f.busy} onClick={() => act('account.profile')}>
                     <FolderOpen size={15} />
-                    选择已有登录目录
+                    {L('选择已有登录目录', 'Choose an existing profile')}
                   </button>
                 ) : null}
               </div>
@@ -1816,18 +1684,18 @@ export function AccountForm({
           )}
           <div className="actions">
             <button disabled={f.busy} onClick={() => act('account.executable')}>
-              选择执行器
+              {L('选择执行器', 'Choose executor')}
             </button>
             <button disabled={f.busy} onClick={() => act('account.refresh')}>
               <RefreshCw size={15} />
-              核对连接与额度
+              {L('核对连接与额度', 'Check connection and quota')}
             </button>
           </div>
           {a.profile && <p className="path">{a.profile}</p>}
           {a.executable && <p className="path">{a.executable}</p>}
           {sources.length > 1 && (
             <label>
-              Claude Desktop 用量所属组织
+              {L('Claude Desktop 用量所属组织', 'Organization for Claude Desktop usage')}
               <select
                 value={a.desktopOrg}
                 disabled={f.busy}
@@ -1840,10 +1708,10 @@ export function AccountForm({
                     });
                 }}
               >
-                <option value="">选择组织记录</option>
+                <option value="">{L('选择组织记录', 'Choose an organization record')}</option>
                 {sources.map((s) => (
                   <option key={s.key} value={s.key} disabled={!!s.owner && s.owner !== a.id}>
-                    组织 {s.key.slice(0, 8)} · {time(s.observed, true)}
+                    {L('组织', 'Organization')} {s.key.slice(0, 8)} · {time(s.observed, true)}
                   </option>
                 ))}
               </select>
@@ -1854,20 +1722,20 @@ export function AccountForm({
 
       {a.buckets.length > 0 && (
         <p className="muted">
-          来源 ·{' '}
+          {L('来源 ·', 'Source ·')}{' '}
           {a.quotaSource === 'claude-desktop'
-            ? 'Claude Desktop 用量记录'
+            ? L('Claude Desktop 用量记录', 'Claude Desktop usage record')
             : a.quotaSource === 'claude-code'
-            ? 'Claude Code 官方用量'
+            ? L('Claude Code 官方用量', 'Claude Code usage')
             : a.quotaSource === 'harness'
-            ? 'DeepSeek Harness 钱包'
+            ? L('DeepSeek Harness 钱包', 'DeepSeek Harness wallet')
             : a.quotaSource
             ? a.quotaSource
             : a.provider === 'gemini'
             ? 'Antigravity CLI'
             : a.provider === 'codex'
-            ? 'Codex 官方额度'
-            : '开放平台余额'}{' '}
+            ? L('Codex 官方额度', 'Codex quota')
+            : L('开放平台余额', 'Platform balance')}{' '}
           · {time(a.observed, true)}
         </p>
       )}
@@ -1880,7 +1748,7 @@ export function AccountForm({
                 {b.remaining ?? '—'} {b.unit}
               </span>
               <small>
-                {b.reset ? '重置 ' + time(b.reset, true) : '最近采集 ' + time(a.observed, true)}
+                {b.reset ? L('重置 ', 'Resets ') + time(b.reset, true) : L('最近采集 ', 'Last sampled ') + time(a.observed, true)}
               </small>
             </div>
           ))}
@@ -1888,7 +1756,7 @@ export function AccountForm({
       )}
       {f.busy && (
         <p role="status" className="muted">
-          正在核对连接…
+          {L('正在核对连接…', 'Checking the connection…')}
         </p>
       )}
       {f.error && (
@@ -1902,26 +1770,26 @@ export function AccountForm({
         </p>
       )}
       <details className="email-binding">
-        <summary>管理账号</summary>
+        <summary>{L('管理账号', 'Manage account')}</summary>
         <form
           onSubmit={(e) => {
             e.preventDefault();
             f.run(async () => {
               await call({ type: 'account.rename', accountId: a.id, label: name });
               onChange();
-              setFeedback('账号名称已保存');
+              setFeedback(L('账号名称已保存', 'Account name saved'));
             });
           }}
         >
           <label>
-            账号名称
+            {L('账号名称', 'Account name')}
             <input maxLength={64} required value={name} onChange={(e) => setName(e.target.value)} />
           </label>
-          <button disabled={f.busy || !name.trim() || name.trim() === a.label}>保存名称</button>
+          <button disabled={f.busy || !name.trim() || name.trim() === a.label}>{L('保存名称', 'Save name')}</button>
         </form>
         {a.provider === 'gateway' && (
           <div className="clone-actions">
-            <small className="muted">快速派生同网关卡片（用于多 Key 轮换或备用模型接手）：</small>
+            <small className="muted">{L('快速派生同网关卡片（用于多 Key 轮换或备用模型接手）：', 'Make another account on this gateway (to rotate keys or hand off to a backup model):')}</small>
             <div className="actions">
               <button
                 type="button"
@@ -1939,7 +1807,7 @@ export function AccountForm({
                 }
               >
                 <Copy size={14} />
-                复制配置（填新密钥）
+                {L('复制配置（填新密钥）', 'Copy settings (new key)')}
               </button>
               {a.hasKey && (
                 <button
@@ -1958,7 +1826,7 @@ export function AccountForm({
                   }
                 >
                   <Copy size={14} />
-                  复制配置与密钥（切备用模型）
+                  {L('复制配置与密钥（切备用模型）', 'Copy settings and key (backup model)')}
                 </button>
               )}
             </div>
@@ -1967,12 +1835,12 @@ export function AccountForm({
         {removing ? (
           <>
             <p>
-              确定从工作台移除「{a.label}」？
-              {projectCount > 0 ? '这会更新 ' + projectCount + ' 个项目的接手顺序。' : ''}
-              历史任务和官方登录目录会保留。
+              {L('确定从工作台移除「' + a.label + '」？', 'Remove “' + a.label + '” from the workbench?')}
+              {projectCount > 0 ? L('这会更新 ', 'This updates the handoff order of ') + projectCount + L(' 个项目的接手顺序。', ' projects. ') : ''}
+              {L('历史任务和官方登录目录会保留。', 'Past tasks and the sign-in profile are kept.')}
             </p>
             <div className="actions">
-              <button onClick={() => setRemoving(false)}>取消移除</button>
+              <button onClick={() => setRemoving(false)}>{L('取消移除', 'Keep account')}</button>
               <button
                 className="danger"
                 disabled={f.busy}
@@ -1985,19 +1853,19 @@ export function AccountForm({
                   })
                 }
               >
-                确认移除
+                {L('确认移除', 'Remove')}
               </button>
             </div>
           </>
         ) : (
           <button className="danger" disabled={f.busy} onClick={() => setRemoving(true)}>
-            移除账号
+            {L('移除账号', 'Remove account')}
           </button>
         )}
       </details>
       <div className="actions end">
         <button className="primary" onClick={close}>
-          完成
+          {L('完成', 'Done')}
         </button>
       </div>
     </Modal>

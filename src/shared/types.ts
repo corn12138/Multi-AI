@@ -76,6 +76,10 @@ export interface Account {
   allowEmptyKey: boolean;
   hasKey: boolean;
   customHeaders: string;
+  /** When Multi-AI last asked the provider, apart from `observed`, the provider's own reading time. */
+  checked: number | null;
+  checkResult: '' | 'new' | 'failed' | 'offline' | 'same';
+  checkDetail: string;
 }
 export interface GatewayTestResult {
   latencyMs: number;
@@ -100,10 +104,34 @@ export interface Project {
   checked: number | null;
   syncIssue: string | null;
 }
+export interface RouteSkip {
+  accountId: string;
+  account: string;
+  /** metered | cooling | state:<AccountState> */
+  code: string;
+  detail: string;
+  until: number | null;
+}
 export type RoutePreview =
   | { mode: 'empty' }
-  | { mode: 'waiting'; reason: string; wake?: number }
-  | { mode: 'auto' | 'verify' | 'desktop'; accountId: string; account: string; reason: string };
+  | { mode: 'waiting'; reason: string; wake?: number; skipped?: RouteSkip[] | null }
+  | {
+      mode: 'auto' | 'verify' | 'desktop';
+      accountId: string;
+      account: string;
+      reason: string;
+      skipped?: RouteSkip[] | null;
+      position?: number;
+    };
+export interface SearchHit {
+  chatId: string;
+  pos: number;
+  origin: number;
+  role: 'user' | 'assistant';
+  text: string;
+  at: number;
+  account: string;
+}
 export interface Conversation {
   id: string;
   projectId: string;
@@ -270,6 +298,7 @@ export type Action =
   | { type: 'chat.messages'; chatId: string; before?: MessageCursor }
   | { type: 'chat.send'; chatId: string; requestId: string; text: string; attachments?: string[] }
   | { type: 'chat.rename'; chatId: string; title: string }
+  | { type: 'chat.search'; query: string }
   | { type: 'chat.pin' | 'chat.archive'; chatId: string; value: boolean }
   | { type: 'project.route'; projectId: string; route: string[] }
   | { type: 'history.list'; projectId: string }
@@ -375,23 +404,6 @@ export interface DesktopAPI {
   call<T>(action: Action): Promise<T>;
   subscribe(listener: () => void): () => void;
 }
-export const stateLabels: Record<TaskState, string> = {
-  draft: '待开始',
-  running: '开发中',
-  waiting: '等待继续',
-  attention: '待处理',
-  paused: '已暂停',
-  review: '待验收',
-  done: '已完成',
-  desktop: '桌面接手中',
-};
-export const providerLabels: Record<Provider, string> = {
-  codex: 'Codex',
-  claude: 'Claude',
-  gemini: 'Gemini',
-  deepseek: 'DeepSeek',
-  gateway: '模型 API',
-};
 export const wireProtocolLabels: Record<WireProtocol, string> = {
   'openai-chat': 'OpenAI Chat Completions',
   'openai-responses': 'OpenAI Responses',

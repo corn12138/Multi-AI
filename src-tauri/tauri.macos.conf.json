@@ -9,17 +9,9 @@
         "minWidth": 950,
         "minHeight": 640,
         "titleBarStyle": "Overlay",
-        "hiddenTitle": true
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 14, "y": 14 }
       }
     ]
-  },
-  "bundle": {
-    "externalBin": [
-      "binaries/multi-ai-core",
-      "binaries/multi-ai-platform"
-    ],
-    "macOS": {
-      "signingIdentity": "-"
-    }
   }
 }

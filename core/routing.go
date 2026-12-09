@@ -96,6 +96,13 @@ func nextRouteAccount(route []string, tried map[string]bool, retry string) strin
 type routeWait struct {
 	reasons []string
 	cooled  map[string]bool
+	// skipped carries the same decisions as reasons with a code, so the interface can word them in its own language.
+	skipped []M
+}
+
+func (w *routeWait) note(r M, code, text string) {
+	w.reasons = append(w.reasons, text)
+	w.skipped = append(w.skipped, M{"accountId": r["id"], "account": r["label"], "code": code, "detail": str(r["detail"]), "until": r["cooldownUntil"]})
 }
 
 func runFallbackReason(label, outcome string) string {
@@ -131,17 +138,17 @@ func (w *routeWait) runnable(r M, manual bool) bool {
 	if !manual && (r["state"] == "ready" || r["state"] == "local" && r["provider"] == "deepseek" && yes(r["localProfile"]) && r["nativeSubject"] == "") {
 		return true
 	}
-	w.reasons = append(w.reasons, str(r["label"])+" · "+first(str(r["detail"]), "需要核对账号连接"))
+	w.note(r, "state:"+str(r["state"]), str(r["label"])+" · "+first(str(r["detail"]), "需要核对账号连接"))
 	return false
 }
 
 func (w *routeWait) skip(r M, paidAccounts []string) bool {
 	if r["connection"] == "api" && !slices.Contains(paidAccounts, str(r["id"])) {
-		w.reasons = append(w.reasons, str(r["label"])+" · 项目尚未启用此付费 API")
+		w.note(r, "metered", str(r["label"])+" · 项目尚未启用此付费 API")
 		return true
 	}
 	if yes(r["cooling"]) {
-		w.reasons = append(w.reasons, str(r["label"])+" 额度冷却中")
+		w.note(r, "cooling", str(r["label"])+" 额度冷却中")
 		w.cooled[str(r["id"])] = true
 		return true
 	}
@@ -177,9 +184,9 @@ func routePreview(project M, accounts map[string]M) M {
 		case r["state"] == "desktop":
 			mode = "desktop"
 		}
-		return M{"mode": mode, "account": r["label"], "accountId": id, "reason": strings.Join(wait.reasons, "\n")}
+		return M{"mode": mode, "account": r["label"], "accountId": id, "reason": strings.Join(wait.reasons, "\n"), "skipped": wait.skipped, "position": slices.Index(route, id)}
 	}
-	preview := M{"mode": "waiting", "reason": strings.Join(wait.reasons, "\n")}
+	preview := M{"mode": "waiting", "reason": strings.Join(wait.reasons, "\n"), "skipped": wait.skipped}
 	if wake > 0 {
 		preview["wake"] = wake
 	}

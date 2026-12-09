@@ -318,7 +318,8 @@ func openApp(dir string, out io.Writer) *App {
 			"baseUrl": "TEXT NOT NULL DEFAULT ''", "wireProtocol": "TEXT NOT NULL DEFAULT ''", "model": "TEXT NOT NULL DEFAULT ''",
 			"modelCatalog": "TEXT NOT NULL DEFAULT '[]'", "runtimeMode": "TEXT NOT NULL DEFAULT 'builtin'",
 			"allowEmptyKey": "INTEGER NOT NULL DEFAULT 0", "hasKey": "INTEGER NOT NULL DEFAULT 0",
-			"customHeaders": "TEXT NOT NULL DEFAULT ''",
+			"customHeaders": "TEXT NOT NULL DEFAULT ''", "checked": "INTEGER",
+			"checkResult": "TEXT NOT NULL DEFAULT ''", "checkDetail": "TEXT NOT NULL DEFAULT ''",
 		} {
 			addColumn("accounts", n, d)
 		}

@@ -295,6 +295,36 @@ func (a *App) chatPrompt(c, p M) string {
 	return strings.Join(append(sections, "用户本轮消息\n"+userMsg), "\n\n")
 }
 
+// searchMessages finds user-visible messages in the chats the sidebar lists, newest first.
+// Each hit carries the cursor of its message, so the interface can open the chat and reveal it.
+func (a *App) searchMessages(query string) []M {
+	query = strings.TrimSpace(query)
+	if utf8.RuneCountInString(query) < 2 {
+		return []M{}
+	}
+	visible := map[string]bool{}
+	for _, c := range a.chats() {
+		if !yes(c["archived"]) {
+			visible[str(c["id"])] = true
+		}
+	}
+	rows := a.rows(`SELECT * FROM (
+ SELECT chatId,position pos,0 origin,role,text,at,'' account FROM conversation_messages WHERE role IN ('user','assistant')
+ UNION ALL SELECT c.id,e.id,1,CASE e.kind WHEN 'request' THEN 'user' ELSE 'assistant' END,e.text,e.at,coalesce(ac.label,'')
+ FROM events e JOIN conversations c ON c.taskId=e.taskId LEFT JOIN runs r ON r.id=e.runId LEFT JOIN accounts ac ON ac.id=r.accountId
+ WHERE e.kind IN ('request','message'))
+ WHERE instr(lower(text),lower(?))>0 ORDER BY at DESC LIMIT 200`, query)
+	out := []M{}
+	for _, r := range rows {
+		if visible[str(r["chatId"])] {
+			out = append(out, r)
+			if len(out) == 24 {
+				break
+			}
+		}
+	}
+	return out
+}
 func (a *App) conversationAction(m M) any {
 	id := str(m["chatId"])
 	project := str(m["projectId"])
@@ -327,6 +357,8 @@ func (a *App) conversationAction(m M) any {
 		return id
 	case "chat.messages":
 		return a.messages(id, obj(m["before"]))
+	case "chat.search":
+		return a.searchMessages(str(m["query"]))
 	case "chat.send":
 		a.sendChat(id, str(m["requestId"]), str(m["text"]), list(m["attachments"]))
 		return nil
