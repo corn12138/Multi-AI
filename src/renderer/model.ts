@@ -1,5 +1,5 @@
 import type { Account, Bucket, Conversation, Project, RouteSkip } from '../shared/types';
-import { L, clock, money, when } from './i18n';
+import { L, clock, money, when, windowName } from './i18n';
 
 export function skipReason(s: RouteSkip) {
   if (s.code === 'metered') return L('本项目尚未开启计费 API', "metered API isn't opted in for this project");
@@ -98,9 +98,13 @@ export function responder(project: Project, chat: Conversation | null, accounts:
   }
   const first = !named.position;
   const reading = acc ? primary(acc) : null;
+  // Name the window when it is a plain duration, as the design does ("6% of its 5-hour window left").
+  const span = reading && /^(\d+) (天|小时)$/.exec(reading.label);
   const left =
     reading && reading.unit === '%' && reading.remaining !== null
-      ? L('剩余 ' + reading.remaining + '%', reading.remaining + '% left')
+      ? span
+        ? L(reading.label + '窗口剩余 ' + reading.remaining + '%', reading.remaining + '% of its ' + span[1] + '-' + (span[2] === '天' ? 'day' : 'hour') + ' window left')
+        : L('剩余 ' + reading.remaining + '%', reading.remaining + '% left')
       : '';
   let why = first
     ? L('本项目顺序第一', "first in this project's order")
@@ -138,11 +142,12 @@ export function primary(a: Account): Bucket | null {
 }
 /** Value, unit and label for one reading; percentages always say remaining, balances keep currency. */
 export function reading(b: Bucket) {
-  if (b.remaining === null) return { value: '—', unit: '', label: b.label };
+  const name = windowName(b.label);
+  if (b.remaining === null) return { value: '—', unit: '', label: name };
   if (b.unit === 'CNY' || b.unit === 'USD')
-    return { value: money(b.remaining, b.unit), unit: '', label: L(b.label + ' · 余额', b.label + ' · balance') };
-  if (b.unit === '次') return { value: String(b.remaining), unit: L('次', 'requests'), label: L(b.label + ' · 剩余', b.label + ' · remaining') };
-  return { value: b.remaining + '%', unit: L('剩余', 'remaining'), label: b.label };
+    return { value: money(b.remaining, b.unit), unit: '', label: L(name + ' · 余额', name + ' · balance') };
+  if (b.unit === '次') return { value: String(b.remaining), unit: L('次', 'requests'), label: L(name + ' · 剩余', name + ' · remaining') };
+  return { value: b.remaining + '%', unit: L('剩余', 'remaining'), label: name };
 }
 export const resetText = (b: Bucket) =>
   b.reset ? L(when(b.reset, true) + ' 重置', 'resets ' + when(b.reset, true)) : '';

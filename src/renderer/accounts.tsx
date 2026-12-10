@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { Account, DesktopUsageOption, Project } from '../shared/types';
-import { L, when } from './i18n';
+import { L, when, windowName } from './i18n';
 import { call, Chip, Dialog, errorText, PM, PROV, status, type Guard, type Tone } from './ui';
 import { checkLine, reading, resetText } from './model';
 
@@ -311,7 +311,7 @@ export function AccountsView({
                         const pct = b.unit === '%' && b.remaining !== null ? b.remaining : null;
                         return (
                           <div className="qrow" key={i}>
-                            <span>{b.label}</span>
+                            <span>{windowName(b.label)}</span>
                             <span className="num" style={{ textAlign: 'right', fontWeight: 600 }}>
                               {r.value} {r.unit}
                             </span>

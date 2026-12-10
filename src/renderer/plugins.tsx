@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Blocks,
-  FolderPlus,
-  RefreshCw,
   Search,
   Server,
   Sparkles,
@@ -138,25 +136,19 @@ export function PluginsView({
 
   return (
     <>
-      <header className="page-heading">
-        <div>
-          <div className="heading-symbol">
-            <Blocks size={16} />
-            {L('跨生态扩展桥接', 'Extensions across tools')}
-          </div>
-          <h1>{L('插件与技能', 'Plugins and skills')}</h1>
-        </div>
-        <div className="actions">
-          <button className="primary" onClick={importFolder}>
-            <FolderPlus size={15} />
-            {L('导入插件目录', 'Import plugin folder')}
-          </button>
-          <button disabled={refreshing} onClick={rescan}>
-            <RefreshCw size={15} />
-            {refreshing ? L('正在扫描…', 'Scanning…') : L('重新扫描', 'Scan again')}
-          </button>
-        </div>
-      </header>
+      <div className="vh">
+        <h1>{L('插件与技能', 'Plugins and skills')}</h1>
+        <span className="hint">{L('跨生态扩展桥接', 'Extensions across tools')}</span>
+        <span style={{ flex: 1 }} />
+        <button className="btn btn-s sm" disabled={refreshing} onClick={rescan}>
+          {refreshing ? L('正在扫描…', 'Scanning…') : L('重新扫描', 'Scan again')}
+        </button>
+        <button className="btn btn-p sm" onClick={importFolder}>
+          {L('导入插件目录', 'Import plugin folder')}
+        </button>
+      </div>
+      <div className="scroll">
+        <div className="panel legacy" style={{ maxWidth: 1080, background: 'transparent' }}>
       <p className="intro">
         {L(
           '自动识别本机 Codex、Claude Code、Gemini / Antigravity、通用 .agents 以及项目目录下的插件包、SKILL.md、斜杠命令与 MCP 服务。启用后，模型网关和独立登录的账号都能使用，并可在输入框中用 / 唤起。',
@@ -387,6 +379,8 @@ export function PluginsView({
           })}
         </div>
       )}
+        </div>
+      </div>
     </>
   );
 }

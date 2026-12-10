@@ -13,7 +13,7 @@ import type {
 } from '../shared/types';
 import { L, clock, when, plural } from './i18n';
 import { call, Chip, PM, PROV, errorText, stateLabel, type Guard, type Tone } from './ui';
-import { Prose, Terminal } from './blocks';
+import { Prose, Terminal, userText } from './blocks';
 import { draftKey, responder, type Responder } from './model';
 import { mod } from './native';
 import {
@@ -650,7 +650,7 @@ export function ChatView({
                 <div className={'u msg' + cls} id={'msg-' + k} data-key={k} key={k}>
                   <div className="bub">
                     <MessageAttachments items={m.attachments} />
-                    {m.text}
+                    {userText(m.text)}
                   </div>
                   <div className="meta">
                     <span>{when(m.at, true)}</span>

@@ -26,6 +26,23 @@ function clean(text: string) {
     .trim();
 }
 
+/**
+ * Codex saves a user turn with the editor context it sent along ("# Files mentioned by the user",
+ * "# Context from my IDE setup") ahead of a "## My request" heading, and attached images as
+ * <image> tags. Codex shows only the request, so imported turns do too.
+ */
+export function userText(text: string) {
+  let s = text.replace(/\r\n/g, '\n');
+  if (/^# (Files mentioned by the user|Context from my IDE setup)/.test(s)) {
+    const at = [...s.matchAll(/^## My request(?: for Codex)?:[ \t]*$/gm)].pop();
+    if (at) s = s.slice(at.index! + at[0].length);
+  }
+  return s
+    .replace(/<image name=\[?([^\]>]+?)\]?(?:\s+path="[^"]*")?\s*>[\s\S]*?<\/image>/g, '[$1]')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 export function parse(text: string): Part[] {
   const parts: Part[] = [];
   const lines = clean(text).split('\n');

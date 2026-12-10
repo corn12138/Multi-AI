@@ -37,6 +37,22 @@ export function useLang(): Lang {
 /** Picks the copy for the current language. Both strings live at the call site so they stay in step. */
 export const L = (zh: string, en: string) => (current === 'zh' ? zh : en);
 
+/** Quota window names arrive from the core in Chinese; English shows them translated. */
+const windowWords: [RegExp, string][] = [
+  [/(\d+) 天/g, '$1 days'],
+  [/(\d+) 小时/g, '$1 hours'],
+  [/(\d+) 分钟/g, '$1 min'],
+  [/主窗口/g, 'Primary window'],
+  [/次窗口/g, 'Secondary window'],
+  [/OAuth 应用/g, 'OAuth apps'],
+  [/ 模型/g, ' models'],
+  [/Harness 总余额/g, 'Harness total'],
+  [/开放平台余额/g, 'Platform'],
+  [/其中赠金/g, 'Bonus credit'],
+];
+export const windowName = (label: string) =>
+  current === 'zh' ? label : windowWords.reduce((s, [re, en]) => s.replace(re, en), label);
+
 const locale = () => (current === 'zh' ? 'zh-CN' : 'en-US');
 export const clock = (n: number) =>
   new Intl.DateTimeFormat(locale(), { hour: 'numeric', minute: '2-digit' }).format(n);

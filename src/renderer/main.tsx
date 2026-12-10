@@ -2,7 +2,7 @@ import { workbench } from './bridge';
 import { createRoot } from 'react-dom/client';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { Account, Conversation, Project, SearchHit, Snapshot, Task } from '../shared/types';
-import { L, useLang, when, clock } from './i18n';
+import { L, useLang, when, clock, windowName } from './i18n';
 import { call, Chip, Dialog, PM, PROV, errorText, pathHint, projectTile, stateLabel, trapTab, type Guard, type Tone } from './ui';
 import { units, excerpt } from './blocks';
 import { hasDraft, primary, reading, responder } from './model';
@@ -542,7 +542,7 @@ function App() {
         [L('观测时间', 'Observed'), nextAcc.observed ? when(nextAcc.observed, true) : L('暂无读数', 'No reading yet')],
         [
           L('额度窗口', 'Windows'),
-          nextAcc.buckets.map((b) => b.label + ' ' + (({ value, unit }) => value + (unit ? ' ' + unit : ''))(reading(b))).join(' · ') || '—',
+          nextAcc.buckets.map((b) => windowName(b.label) + ' ' + (({ value, unit }) => value + (unit ? ' ' + unit : ''))(reading(b))).join(' · ') || '—',
         ],
         [L('跳过', 'Skipped'), next!.skipped.length ? next!.skipped.map((s) => s.account).join(' · ') : L('无', 'None')],
       ]
@@ -1114,11 +1114,7 @@ function App() {
               />
             )}
             {view === 'plugins' && (
-              <div className="scroll">
-                <div className="panel legacy" style={{ maxWidth: 1080, background: 'transparent' }}>
-                  <PluginsView projects={data.projects} activeProjectId={page.project} tick={tick} guard={guard} />
-                </div>
-              </div>
+              <PluginsView projects={data.projects} activeProjectId={page.project} tick={tick} guard={guard} />
             )}
           </main>
 

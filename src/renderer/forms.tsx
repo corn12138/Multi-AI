@@ -28,7 +28,7 @@ import type {
   WireProtocol,
 } from '../shared/types';
 import { wireProtocolLabels } from '../shared/types';
-import { L } from './i18n';
+import { L, windowName } from './i18n';
 import { PROV, call, Modal, Empty, time, accountStatus, AccountBadge, Mark, type Guard } from './ui';
 import {
   AttachmentPickerButton,
@@ -1743,7 +1743,7 @@ export function AccountForm({
         <div className="buckets">
           {a.buckets.map((b, i) => (
             <div key={i}>
-              <strong>{b.label}</strong>
+              <strong>{windowName(b.label)}</strong>
               <span>
                 {b.remaining ?? '—'} {b.unit}
               </span>
