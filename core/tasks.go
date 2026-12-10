@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -66,7 +67,18 @@ func (a *App) detail(id string) M {
 		changes = a.changes(id, nil)
 	}
 	files := sortedKeys(obj(b["files"]))
-	return M{"task": t, "changes": changes, "startChanges": files, "baselineCount": len(files), "unresolved": a.openTools(id), "events": a.rows("SELECT * FROM events WHERE taskId=? ORDER BY id", id), "runs": a.rows("SELECT r.*,a.label AS accountLabel FROM runs r JOIN accounts a ON a.id=r.accountId WHERE r.taskId=? ORDER BY r.started,r.rowid", id)}
+	events := a.rows("SELECT * FROM events WHERE taskId=? ORDER BY id", id)
+	var eventIDs []int64
+	for _, ev := range events {
+		eventIDs = append(eventIDs, int64(num(ev["id"])))
+	}
+	attMap := a.eventAttachmentsMap(eventIDs)
+	for _, ev := range events {
+		if list := attMap[int64(num(ev["id"]))]; len(list) > 0 {
+			ev["attachments"] = list
+		}
+	}
+	return M{"task": t, "changes": changes, "startChanges": files, "baselineCount": len(files), "unresolved": a.openTools(id), "events": events, "runs": a.rows("SELECT r.*,a.label AS accountLabel FROM runs r JOIN accounts a ON a.id=r.accountId WHERE r.taskId=? ORDER BY r.started,r.rowid", id)}
 }
 func (a *App) checkpoint(t, p M) string {
 	id := str(t["id"])
@@ -74,7 +86,8 @@ func (a *App) checkpoint(t, p M) string {
 		return a.chatPrompt(c, p)
 	}
 	b := obj(unpack(str(a.one("SELECT baseline FROM tasks WHERE id=?", id)["baseline"])))
-	sections := []string{"在选定工作目录中继续同一开发任务，遵循项目指令。", "工作目录 " + str(p["path"]), "任务 " + str(t["title"]), "目标\n" + str(t["goal"]), "验收条件\n" + str(t["acceptance"])}
+	goalText := expandSlashInput(str(t["goal"]), a.resolveActiveEcosystem(str(p["path"])))
+	sections := []string{"在选定工作目录中继续同一开发任务，遵循项目指令。", "工作目录 " + str(p["path"]), "任务 " + str(t["title"]), "目标\n" + goalText, "验收条件\n" + str(t["acceptance"])}
 	add := func(label string, items []string, limit int) {
 		sections = append(sections, label+"\n"+first(cut(strings.Join(items, "\n"), limit), "暂无"))
 	}
@@ -103,6 +116,9 @@ func (a *App) checkpoint(t, p M) string {
 	add("本任务当前改动", diffs, 11500)
 	add("最近公开工作记录与验证结果", tools[max(0, len(tools)-18):], 11000)
 	add("用户选择的历史资料（仅供查证）", history, 6500)
+	if attCtx := formatAttachmentsContext(a.latestTurnAttachments(id)); attCtx != "" {
+		sections = append(sections, attCtx)
+	}
 	return safe(strings.Join(append(sections, "请按需核对相关文件，结束时列明已完成事项、测试和待确认事项。"), "\n\n"))
 }
 func (a *App) start(id, manual string) { a.begin(id, manual, nil) }
@@ -127,6 +143,7 @@ func (a *App) begin(id, manual string, prepare func(queries) bool) {
 			check(len(list(p["route"])) > 0, "请先选择项目接手账号")
 		} else {
 			check(desktopReady(q.account(manual)), "请选择当前已核对的 Claude Desktop 账号")
+			check(q.cooldown(manual) == nil, "所选 Claude Desktop 账号正在额度冷却中")
 		}
 		q.claim(str(p["root"]), id)
 		q.setState(id, "running", "正在准备交接上下文", nil)
@@ -141,11 +158,7 @@ func (a *App) begin(id, manual string, prepare func(queries) bool) {
 	a.background(func() {
 		e := try(func() {
 			a.beginSegment(id, str(p["path"]))
-			if manual != "" {
-				a.desktopRun(t, p, manual)
-				return
-			}
-			a.drive(j, t, p)
+			a.drive(j, t, p, manual)
 		})
 		if e != nil {
 			a.setState(id, "attention", "请核对运行状态 · "+cut(safe(e.Error()), 1000), nil)
@@ -168,108 +181,163 @@ func (a *App) begin(id, manual string, prepare func(queries) bool) {
 		cancel()
 		a.changed()
 		if state == "review" || state == "attention" {
-			a.send(M{"event": "notification", "body": str(t["title"]) + " · " + str(a.task(id)["reason"])})
+			// The ids travel with the notification so a click opens this task's chat.
+			a.send(M{"event": "notification", "state": state, "taskId": id, "projectId": str(t["projectId"]),
+				"title": str(t["title"]), "project": str(p["name"]), "reason": str(a.task(id)["reason"])})
 		}
 		if again {
 			a.start(id, "")
 		}
 	})
 }
-func (a *App) drive(j *job, t, p M) {
+func (a *App) drive(j *job, t, p M, manual string) {
 	id := str(t["id"])
-	reasons := []string{}
-	var earliest int64
-	for _, acct := range list(p["route"]) {
-		if j.ctx.Err() != nil {
-			break
+	project := str(p["id"])
+	wait := routeWait{cooled: map[string]bool{}}
+	tried := map[string]bool{}
+	for j.ctx.Err() == nil {
+		currentProject := a.project(project)
+		route := list(currentProject["route"])
+		if manual != "" {
+			route = []string{manual}
 		}
-		if a.one("SELECT 1 FROM accounts WHERE id=? AND removedAt IS NULL", acct) == nil {
-			continue
-		}
-		original := a.account(acct)
-		if original["connection"] == "api" && a.one("SELECT 1 FROM api_projects WHERE projectId=? AND accountId=?", p["id"], acct) == nil {
-			reasons = append(reasons, "项目尚未启用此付费 API")
-			continue
-		}
-		c := a.one("SELECT * FROM cooldowns WHERE taskId=? AND provider=?", id, original["provider"])
-		if c != nil && (c["untilTime"] == nil || int64(num(c["untilTime"])) > now()) {
-			at := int64(num(c["untilTime"]))
-			if at > 0 && (earliest == 0 || at < earliest) {
-				earliest = at
-			}
-			reasons = append(reasons, str(original["label"])+" 额度冷却中")
-			continue
-		}
-		r := a.refresh(acct)
-		if j.ctx.Err() != nil {
-			break
-		}
-		if r["state"] == "desktop" && desktopReady(r) {
-			a.desktopRun(t, p, acct)
-			return
-		}
-		if r["state"] != "ready" && !(r["state"] == "local" && r["provider"] == "deepseek" && yes(r["localProfile"]) && r["nativeSubject"] == "") {
-			reasons = append(reasons, str(r["label"])+" · "+str(r["detail"]))
-			continue
-		}
-		var reset any
-		blocked := false
-		for _, b := range maps(r["buckets"]) {
-			if b["blocksAccount"] == true && (b["reset"] == nil || int64(num(b["reset"])) > now()) {
-				blocked = true
-				if num(b["reset"]) > num(reset) {
-					reset = b["reset"]
+		acct := nextRouteAccount(route, tried, str(t["retryAccountId"]))
+		if acct == "" {
+			settled := false
+			a.tx(func(q queries) {
+				reason := first(strings.Join(wait.reasons, "\n"), "请核对账号连接与额度")
+				if manual != "" {
+					q.setState(id, "paused", reason, nil)
+				} else {
+					if !slices.Equal(route, list(q.project(project)["route"])) {
+						return
+					}
+					// Account recovery and entering the wait state must agree on the next wake.
+					q.setState(id, "waiting", reason, wait.nextWake(q, route))
 				}
+				settled = true
+			})
+			if settled {
+				return
+			}
+			continue
+		}
+		tried[acct] = true
+		r := a.lookupAccount(acct)
+		if r == nil || wait.skip(r, list(currentProject["paidAccountIds"])) {
+			continue
+		}
+		if manual == "" {
+			if err := try(func() { r = a.refresh(acct) }); err != nil {
+				if a.one("SELECT 1 FROM accounts WHERE id=? AND removedAt IS NULL", acct) == nil {
+					continue
+				}
+				panic(err)
 			}
 		}
-		cool := func() {
-			a.exec("INSERT OR REPLACE INTO cooldowns(taskId,provider,accountId,untilTime,blockedAt) VALUES(?,?,?,?,?)", id, r["provider"], acct, reset, now())
-			if n := int64(num(reset)); n > 0 && (earliest == 0 || n < earliest) {
-				earliest = n
-			}
+		if j.ctx.Err() != nil {
+			break
 		}
-		if blocked && !yes(r["quotaStale"]) && now()-int64(num(r["observed"])) < 120000 {
-			cool()
-			reasons = append(reasons, str(r["label"])+" 可用额度已耗尽")
+		if wait.skip(r, list(currentProject["paidAccountIds"])) || !wait.runnable(r, manual != "") {
 			continue
 		}
 		prompt := a.checkpoint(t, p)
 		run := uid()
-		resume := str(a.one("SELECT nativeId FROM runs WHERE taskId=? AND accountId=? AND nativeId<>'' ORDER BY started DESC,rowid DESC LIMIT 1", id, acct)["nativeId"])
+		var started, desktop bool
+		var resume string
 		a.tx(func(q queries) {
-			cur := q.account(acct)
-			check(settingsKey(cur) == settingsKey(r), "账号身份已更改，请核对后继续")
-			if cur["connection"] == "api" {
-				check(q.one("SELECT 1 FROM api_projects WHERE projectId=? AND accountId=?", p["id"], acct) != nil, "项目尚未启用此 API")
+			// Probing a CLI and assembling context can outlive a route edit or a concurrent quota failure.
+			if j.ctx.Err() != nil {
+				return
 			}
-			q.exec("DELETE FROM cooldowns WHERE taskId=? AND provider=?", id, r["provider"])
-			q.exec("INSERT INTO runs(id,taskId,accountId,started) VALUES(?,?,?,?)", run, id, acct, now())
+			latest := q.project(project)
+			if manual == "" && !slices.Equal(route, list(latest["route"])) {
+				delete(tried, acct)
+				return
+			}
+			cur := q.lookupAccount(acct)
+			if cur == nil || wait.skip(cur, list(latest["paidAccountIds"])) {
+				return
+			}
+			if settingsKey(cur) != settingsKey(r) {
+				wait.reasons = append(wait.reasons, str(cur["label"])+" · 账号配置已更改，等待重新核对")
+				return
+			}
+			if !wait.runnable(cur, manual != "") {
+				return
+			}
+			desktop = manual != "" || cur["state"] == "desktop"
+			started = true
+			// A card can be rebound. Only runs recorded with the same verified login and client directory can resume.
+			scope := hash(js([]any{cur["connection"], a.profile(cur), cur["identity"], cur["nativeSubject"], cur["desktopOrg"], cur["keyRevision"], cur["baseUrl"], cur["wireProtocol"], cur["model"], cur["runtimeMode"], cur["customHeaders"]}))
+			reasons := q.handoffReasons(id, acct, wait.reasons)
+			q.exec("INSERT INTO runs(id,taskId,accountId,started,sessionScope,handoffReason) VALUES(?,?,?,?,?,?)", run, id, acct, now(), scope, cut(safe(strings.Join(reasons, "\n")), 1500))
+			handoff := append([]string{"交给 " + str(cur["label"])}, reasons...)
+			q.event(id, run, "handoff", strings.Join(handoff, "\n")+"\n"+prompt, "")
+			if desktop {
+				q.exec("UPDATE runs SET outcome='desktop' WHERE id=?", run)
+				q.setState(id, "desktop", str(cur["label"])+" 等待手动接手，请在 Claude Desktop 确认项目并发送，完成后回传结果", nil)
+				return
+			}
+			resume = str(q.one("SELECT nativeId FROM runs WHERE taskId=? AND accountId=? AND sessionScope=? AND nativeId<>'' ORDER BY started DESC,rowid DESC LIMIT 1", id, acct, scope)["nativeId"])
 			q.exec(`INSERT INTO chat_run_context(runId,requestEvent,fingerprint)
 			 SELECT ?, (SELECT max(id) FROM events WHERE taskId=? AND kind='request'), coalesce(fingerprint,'') FROM conversations WHERE taskId=?`, run, id, id)
-			q.event(id, run, "handoff", "交给 "+str(r["label"])+"\n"+prompt, "")
-			q.setState(id, "running", str(r["label"])+" 正在执行", nil)
+			q.setState(id, "running", str(cur["label"])+" 正在执行", nil)
 		})
-		a.changed()
-		result, msg := (execution{a, j.ctx, id, run, str(p["path"]), prompt, resume, r}).execute()
-		a.tx(func(q queries) {
-			q.exec("UPDATE runs SET ended=?,outcome=? WHERE id=?", now(), result, run)
-			q.event(id, run, "system", msg, "")
-		})
-		if result == "quota" {
-			cool()
+		if !started {
+			continue
 		}
-		if len(a.openTools(id)) > 0 {
-			a.setState(id, "attention", "工具操作缺少结束结果，请核对后继续", nil)
+		a.changed()
+		if desktop {
+			v := url.Values{"folder": {str(p["path"])}, "q": {cut(prompt, 13500)}}
+			if e := openExternal("claude://code/new?" + v.Encode()); e != nil {
+				a.event(id, run, "system", "打开 Claude Desktop 失败，请核对桌面状态", "")
+			}
 			return
+		}
+		result, msg := (execution{a, j.ctx, id, run, str(p["path"]), prompt, resume, r}).execute()
+		var unresolved bool
+		handoffReason := runFallbackReason(str(r["label"]), result)
+		a.tx(func(q queries) {
+			at := now()
+			q.exec("UPDATE runs SET ended=?,outcome=? WHERE id=?", at, result, run)
+			q.event(id, run, "system", msg, "")
+			if result == "quota" {
+				limits := quotaAt(q.account(acct), at)
+				if !limits.exhausted {
+					limits.reset = int64(num(q.cooldown(acct)["untilTime"]))
+				}
+				q.saveCooldown(acct, limits.reset, at, at)
+				wait.cooled[acct] = true
+			}
+			if result == "auth" {
+				if cur := q.lookupAccount(acct); cur != nil && cur["state"] == "ready" && settingsKey(cur) == settingsKey(r) {
+					q.exec("UPDATE accounts SET state='login',quotaStale=1,detail='执行时登录验证失败，请重新核对' WHERE id=?", acct)
+				}
+			}
+			unresolved = len(q.openTools(id)) > 0
+			if unresolved {
+				q.setState(id, "attention", "工具操作缺少结束结果，请核对后继续", nil)
+			} else if handoffReason != "" {
+				q.setState(id, "running", handoffReason+"，正在核对下一接手账号", nil)
+			} else if result == "success" {
+				q.setState(id, "running", "正在整理本轮结果", nil)
+			}
+		})
+		if unresolved {
+			return
+		}
+		if handoffReason != "" {
+			wait.reasons = append(wait.reasons, handoffReason)
+			a.changed()
+			continue
 		}
 		switch result {
 		case "paused":
 			a.setState(id, "paused", "任务进度已保存", nil)
 			return
-		case "auth", "quota":
-			reasons = append(reasons, str(r["label"])+" · "+msg)
-			continue
 		case "success":
+			a.changed()
 			changes := a.changes(id, nil)
 			a.tx(func(q queries) {
 				q.exec("INSERT OR REPLACE INTO reviews VALUES(?,?)", id, js(changes))
@@ -277,44 +345,23 @@ func (a *App) drive(j *job, t, p M) {
 			})
 			return
 		case "retry":
-			recent := a.rows("SELECT outcome FROM runs WHERE taskId=? AND accountId=? ORDER BY started DESC,rowid DESC LIMIT 3", id, acct)
+			recent := a.rows("SELECT accountId,outcome FROM runs WHERE taskId=? ORDER BY started DESC,rowid DESC LIMIT 3", id)
 			all := len(recent) == 3
 			for _, v := range recent {
-				all = all && v["outcome"] == "retry"
+				all = all && v["accountId"] == acct && v["outcome"] == "retry"
 			}
 			if !all {
-				a.setState(id, "waiting", "服务暂时繁忙，稍后重试 "+str(r["label"]), now()+30000)
+				a.tx(func(q queries) {
+					q.setState(id, "waiting", "服务暂时繁忙，稍后重试 "+str(r["label"]), now()+30000)
+					q.exec("UPDATE tasks SET retryAccountId=? WHERE id=?", acct, id)
+				})
 				return
 			}
 		}
 		a.setState(id, "attention", msg, nil)
 		return
 	}
-	if j.ctx.Err() != nil {
-		a.setState(id, "paused", "任务进度已保存", nil)
-		return
-	}
-	var wake any
-	if earliest > 0 {
-		wake = earliest
-	}
-	a.setState(id, "waiting", first(strings.Join(reasons, "\n"), "请核对账号连接与额度"), wake)
-}
-func (a *App) desktopRun(t, p M, acct string) {
-	id := str(t["id"])
-	prompt := a.checkpoint(t, p)
-	run := uid()
-	a.tx(func(q queries) {
-		check(desktopReady(q.account(acct)), "桌面登录归属尚待核对")
-		q.exec("INSERT INTO runs(id,taskId,accountId,started,outcome) VALUES(?,?,?,?,'desktop')", run, id, acct, now())
-		q.setState(id, "desktop", "请在 Claude Desktop 确认项目并发送任务，结束后回传结果", nil)
-		q.event(id, run, "handoff", "交给 Claude Desktop\n"+prompt, "")
-	})
-	a.changed()
-	v := url.Values{"folder": {str(p["path"])}, "q": {cut(prompt, 13500)}}
-	if e := openExternal("claude://code/new?" + v.Encode()); e != nil {
-		a.event(id, run, "system", "打开 Claude Desktop 失败，请核对桌面状态", "")
-	}
+	a.setState(id, "paused", "任务进度已保存", nil)
 }
 func (a *App) pause(id string) {
 	a.jobsMu.Lock()
@@ -322,12 +369,11 @@ func (a *App) pause(id string) {
 	if j != nil {
 		j.again = false
 		j.cancel()
-	}
-	a.jobsMu.Unlock()
-	if j != nil {
+		a.jobsMu.Unlock()
 		<-j.done
 		return
 	}
+	defer a.jobsMu.Unlock()
 	a.tx(func(q queries) {
 		if oneOf(str(q.task(id)["state"]), "paused", "draft", "waiting") {
 			q.setState(id, "paused", "已手动暂停", nil)
@@ -358,10 +404,15 @@ func (a *App) taskAction(m M) any {
 		check(acct != "" && desktop("Claude") != "", "本机未找到已核对的 Claude Desktop 账号")
 		a.start(id, acct)
 	case "task.note":
-		check(s != "", "请填写补充内容")
+		atts := list(m["attachments"])
+		check(s != "" || len(atts) > 0, "请填写补充内容或添加附件")
+		if s == "" {
+			s = "（补充了图片/文件附件）"
+		}
 		a.tx(func(q queries) {
 			check(q.task(id)["state"] != "done", "请通过返工重新打开")
-			q.event(id, nil, "note", s, "")
+			eid := q.eventWithID(id, nil, "note", s, "")
+			q.linkAttachments(eid, atts)
 		})
 		a.jobsMu.Lock()
 		if j := a.jobs[id]; j != nil {
@@ -377,9 +428,15 @@ func (a *App) taskAction(m M) any {
 			q.exec("DELETE FROM locks WHERE taskId=?", id)
 		})
 	case "task.revise":
+		atts := list(m["attachments"])
+		check((s != "" || len(atts) > 0) && oneOf(str(a.task(id)["state"]), "done", "review"), "请在验收页填写返工要求或添加附件")
+		if s == "" {
+			s = "请结合新附图片/文件返工"
+		}
 		a.tx(func(q queries) {
-			check(s != "" && oneOf(str(q.task(id)["state"]), "done", "review"), "请在验收页填写返工要求")
-			q.event(id, nil, "review", "返工要求 · "+s, "")
+			check(oneOf(str(q.task(id)["state"]), "done", "review"), "请在验收页填写返工要求")
+			eid := q.eventWithID(id, nil, "review", "返工要求 · "+s, "")
+			q.linkAttachments(eid, atts)
 			q.setState(id, "paused", "已记录返工要求", nil)
 		})
 		a.start(id, "")
@@ -421,25 +478,16 @@ func (a *App) taskAction(m M) any {
 	a.changed()
 	return nil
 }
-func (a *App) tick() {
-	for _, r := range a.rows("SELECT id FROM tasks WHERE state='waiting' AND wake IS NOT NULL AND wake<=?", now()) {
-		_ = try(func() { a.start(str(r["id"]), "") })
-	}
-}
-func (a *App) refreshed(id string) {
-	a.tx(func(q queries) {
-		r := q.account(id)
-		if r["state"] != "ready" || yes(r["quotaStale"]) {
-			return
-		}
-		for _, v := range maps(r["buckets"]) {
-			if yes(v["blocksAccount"]) {
-				return
-			}
-		}
-		q.exec("DELETE FROM cooldowns WHERE accountId=? AND untilTime IS NULL AND blockedAt<?", id, r["observed"])
-		q.exec("UPDATE tasks SET wake=? WHERE state='waiting' AND wake IS NULL AND EXISTS (SELECT 1 FROM projects,json_each(projects.route) WHERE projects.id=tasks.projectId AND json_each.value=?) AND NOT EXISTS(SELECT 1 FROM cooldowns WHERE taskId=tasks.id AND accountId=?)", now(), id, id)
+func (a *App) resumeDue(id string) {
+	a.begin(id, "", func(q queries) bool {
+		// A pause or a later retry deadline can follow the initial scan.
+		return a.jobs[id] == nil && q.one("SELECT 1 FROM tasks WHERE id=? AND state='waiting' AND wake<=?", id, now()) != nil
 	})
+}
+func (a *App) wakeWaiting(project string) {
+	for _, r := range a.rows("SELECT id FROM tasks WHERE state='waiting' AND wake<=? AND (?='' OR projectId=?) ORDER BY created,rowid", now(), project, project) {
+		_ = try(func() { a.resumeDue(str(r["id"])) })
+	}
 }
 func delay(ctx context.Context, d time.Duration) bool {
 	t := time.NewTimer(d)

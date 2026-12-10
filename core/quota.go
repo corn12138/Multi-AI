@@ -48,7 +48,8 @@ func codexBuckets(d M) []M {
 	out := []M{}
 	groups := obj(d["rateLimitsByLimitId"])
 	if len(groups) == 0 {
-		groups = M{"codex": d["rateLimits"]}
+		limits := obj(d["rateLimits"])
+		groups = M{first(str(limits["limitId"]), "codex"): limits}
 	}
 	keys := []string{}
 	for k := range groups {
@@ -77,8 +78,8 @@ func codexBuckets(d M) []M {
 				label = k + " " + label
 			}
 			b := bucket(label, percent(100-used), "%", epoch(w["resetsAt"]))
-			if k == "codex" && used >= 100 {
-				b["blocksAccount"] = true
+			if k == "codex" {
+				b["blocksAccount"] = used >= 100
 			}
 			out = append(out, b)
 		}
@@ -98,19 +99,21 @@ func googleBuckets(d M) []M {
 			w := obj(v)
 			n, ok := w["remaining_fraction"].(float64)
 			unit := "%"
-			if ok {
-				n = percent(n * 100)
-			} else {
+			if !ok {
 				n, ok = w["remaining_amount"].(float64)
 				unit = "次"
+			}
+			exhausted := n == 0
+			if unit == "%" {
+				n = percent(n * 100)
 			}
 			if !ok {
 				continue
 			}
 			window := first(map[string]string{"weekly": "7 天", "5h": "5 小时"}[str(w["window"])], str(w["name"]), str(w["id"]), str(w["window"]))
 			b := bucket(strings.Trim(label+" · "+window, " ·"), n, unit, epoch(w["reset_time"]))
-			if name == "Gemini Models" && n == 0 {
-				b["blocksAccount"] = true
+			if name == "Gemini Models" {
+				b["blocksAccount"] = exhausted
 			}
 			out = append(out, b)
 		}
@@ -138,7 +141,11 @@ func claudeBuckets(d M) []M {
 			scope := obj(v["scope"])
 			scopeName := first(str(obj(scope["model"])["display_name"]), str(obj(scope["surface"])["display_name"]))
 			label := first(map[string]string{"session": "5 小时", "weekly_all": "7 天"}[k], str(v["label"]), scopeName, k)
-			out = append(out, bucket(label, percent(100-n), "%", epoch(v["resets_at"])))
+			b := bucket(label, percent(100-n), "%", epoch(v["resets_at"]))
+			if oneOf(k, "session", "weekly_all") && scopeName == "" {
+				b["blocksAccount"] = n >= 100
+			}
+			out = append(out, b)
 		}
 		return out
 	}
@@ -146,7 +153,11 @@ func claudeBuckets(d M) []M {
 		v := obj(x)
 		for _, f := range []string{"used_percentage", "utilization_precise", "utilization"} {
 			if n, ok := v[f].(float64); ok {
-				out = append(out, bucket(first(map[string]string{"five_hour": "5 小时", "seven_day": "7 天"}[k], k), percent(100-n), "%", epoch(v["resets_at"])))
+				b := bucket(first(map[string]string{"five_hour": "5 小时", "seven_day": "7 天"}[k], k), percent(100-n), "%", epoch(v["resets_at"]))
+				if oneOf(k, "five_hour", "seven_day") {
+					b["blocksAccount"] = n >= 100
+				}
+				out = append(out, b)
 				break
 			}
 		}
@@ -181,7 +192,11 @@ func parseSamples(d M) []M {
 		bs := []M{}
 		for _, f := range [][2]string{{"fh", "5 小时"}, {"sd", "7 天"}, {"so", "Opus · 7 天"}, {"sn", "Sonnet · 7 天"}, {"oa", "OAuth 应用 · 7 天"}, {"cw", "Cowork · 7 天"}} {
 			if n, ok := obj(r["u"])[f[0]].(float64); ok && n >= 0 && n <= 100 {
-				bs = append(bs, bucket(f[1], percent(100-n), "%", nil))
+				b := bucket(f[1], percent(100-n), "%", nil)
+				if oneOf(f[0], "fh", "sd") {
+					b["blocksAccount"] = n >= 100
+				}
+				bs = append(bs, b)
 			}
 		}
 		if len(bs) > 0 {
@@ -216,7 +231,12 @@ func wallets(d M) []M {
 			}
 		}
 		if found {
-			out = append(out, bucket("Harness 总余额", math.Round(total*1e8)/1e8, currency, nil))
+			b := bucket("Harness 总余额", math.Round(total*1e8)/1e8, currency, nil)
+			// A funded platform wallet can confirm recovery. An empty currency or bonus cannot block other funding.
+			if total > 0 {
+				b["blocksAccount"] = false
+			}
+			out = append(out, b)
 			if hasBonus {
 				out = append(out, bucket("其中赠金", math.Round(bonus*1e8)/1e8, currency, nil))
 			}
@@ -281,8 +301,11 @@ func (a *App) probe(ctx context.Context, r M) (p receipt) {
 	}
 	env := a.env(r)
 	provider := str(r["provider"])
+	if provider == "gateway" {
+		return a.probeGateway(ctx, r)
+	}
 	if r["connection"] == "api" {
-		key, e := platformKey("read", id, "")
+		key, e := keyStore("read", id, "")
 		must(e)
 		if key == "" {
 			p.state = "login"
@@ -471,7 +494,7 @@ func claudeArgs() []string {
 }
 func settingsKey(r M) string {
 	parts := []any{}
-	for _, k := range []string{"connection", "profile", "localProfile", "identity", "executable", "desktopOrg", "nativeSubject"} {
+	for _, k := range []string{"connection", "profile", "localProfile", "identity", "executable", "desktopOrg", "nativeSubject", "keyRevision", "baseUrl", "wireProtocol", "model", "runtimeMode", "allowEmptyKey", "customHeaders"} {
 		parts = append(parts, r[k])
 	}
 	return js(parts)
@@ -492,6 +515,7 @@ func (a *App) refresh(id string) M {
 	original := a.account(id)
 	ctx, cancel := context.WithTimeout(a.ctx, 100*time.Second)
 	defer cancel()
+	started := now()
 	p := a.probe(ctx, original)
 	samples := []M(nil)
 	if original["provider"] == "claude" && (p.state == "desktop" || p.org != "") {
@@ -505,14 +529,16 @@ func (a *App) refresh(id string) M {
 		}
 		if p.state == "ready" && r["connection"] != "api" {
 			dup := q.one("SELECT id FROM accounts WHERE id<>? AND provider=? AND removedAt IS NULL AND ((?<>'' AND identity=? COLLATE NOCASE) OR (?<>'' AND nativeSubject=?))", id, r["provider"], p.email, p.email, p.subject, p.subject)
-			conflict := p.email == "" || dup != nil
+			conflict := dup != nil
 			if p.subject != "" {
 				conflict = conflict || (r["nativeSubject"] != "" && r["nativeSubject"] != p.subject)
-			} else {
+			} else if p.email != "" {
 				conflict = conflict || (r["identity"] != "" && !strings.EqualFold(str(r["identity"]), p.email))
 			}
 			if conflict {
-				p = receipt{state: "login", detail: "当前官方登录与卡片绑定身份不符，请切换账号后重新核对"}
+				p = receipt{state: "mismatch", detail: "当前官方登录与卡片绑定身份不符，请切换账号后重新核对"}
+			} else if p.email == "" {
+				p = receipt{state: "login", detail: "未能确认当前登录身份，请重新核对"}
 			}
 		}
 		stale := true
@@ -523,10 +549,15 @@ func (a *App) refresh(id string) M {
 			}
 		}
 		if len(p.buckets) > 0 {
-			r["buckets"] = p.buckets
-			r["quotaSource"] = p.source
-			r["observed"] = p.observed
-			stale = false
+			if int64(num(r["observed"])) <= started {
+				r["buckets"] = p.buckets
+				r["quotaSource"] = p.source
+				r["observed"] = p.observed
+				stale = false
+			} else {
+				// A live executor can deliver a newer observation while the probe is collecting its sample.
+				stale = yes(r["quotaStale"])
+			}
 		}
 		if len(samples) > 0 && len(p.buckets) == 0 && (p.state == "desktop" || p.state == "ready" && p.org != "") {
 			key := first(str(r["desktopOrg"]), p.org)
@@ -552,7 +583,19 @@ func (a *App) refresh(id string) M {
 				stale = true
 			}
 		}
-		q.exec("UPDATE accounts SET state=?,detail=?,identity=?,buckets=?,observed=?,quotaStale=?,nativeSubject=?,desktopOrg=?,quotaSource=? WHERE id=? AND removedAt IS NULL", p.state, p.detail, r["identity"], js(r["buckets"]), r["observed"], stale, r["nativeSubject"], r["desktopOrg"], r["quotaSource"], id)
+		// The provider's observation time and this attempt are kept apart, so a failed or offline
+		// check never moves the reading's time or replaces it.
+		result := "same"
+		switch {
+		case !stale && num(r["observed"]) > num(original["observed"]):
+			result = "new"
+		case p.state == "offline":
+			result = "offline"
+		case p.state != "ready" && p.state != "desktop" && p.state != "local":
+			result = "failed"
+		}
+		q.exec("UPDATE accounts SET state=?,detail=?,identity=?,buckets=?,observed=?,quotaStale=?,nativeSubject=?,desktopOrg=?,quotaSource=?,checked=?,checkResult=?,checkDetail=? WHERE id=? AND removedAt IS NULL", p.state, p.detail, r["identity"], js(r["buckets"]), r["observed"], stale, r["nativeSubject"], r["desktopOrg"], r["quotaSource"], now(), result, p.detail, id)
+		q.observeAvailability(id, started)
 	})
 	a.changed()
 	return a.account(id)

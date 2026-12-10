@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Multi-AI · Desktop design preview</title>
+  <link rel="stylesheet" href="preview.css">
+  <script src="preview.js" defer></script>
+</head>
+<body>
+  <div class="workbench">
+    <aside class="rail" id="rail" aria-label="Workspace navigation">
+      <div class="brand">Multi-AI <span>Design preview</span></div>
+      <div class="rail-search">
+        <label for="search">Find a chat</label>
+        <div class="search-box">
+          <input id="search" type="search" placeholder="Title or message" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="results" aria-expanded="false">
+          <kbd id="shortcut" aria-hidden="true">⌘K</kbd>
+          <button id="clear" type="button" hidden>Clear</button>
+        </div>
+      </div>
+      <div class="rail-body">
+        <nav id="project-nav" aria-label="Project chats"></nav>
+        <div id="search-panel" hidden>
+          <p class="section-label" id="result-count" aria-live="polite"></p>
+          <div id="results" role="listbox" aria-label="Search results"></div>
+          <p id="empty-search" hidden>Try another word or clear your search.</p>
+        </div>
+      </div>
+      <button id="accounts-nav" type="button" class="accounts-nav" aria-current="page">Accounts <span>6</span></button>
+    </aside>
+    <main>
+      <header class="bar">
+        <button id="rail-toggle" type="button" aria-controls="rail" aria-expanded="false">Projects</button>
+        <span id="crumb">Workspace / Accounts</span>
+        <button id="theme" type="button">Dark appearance</button>
+      </header>
+      <section id="accounts-view" class="view" aria-labelledby="accounts-title">
+        <header class="page-head">
+          <div><h1 id="accounts-title" tabindex="-1">Accounts</h1><p>6 local profiles · Sample readings</p></div>
+          <button id="refresh-all" type="button">Refresh all</button>
+        </header>
+        <div class="account-scroll">
+          <div class="account-list" id="account-list"></div>
+        </div>
+      </section>
+      <section id="chat-view" class="view" aria-labelledby="chat-title" hidden>
+        <header class="page-head chat-head">
+          <div><h1 id="chat-title" tabindex="-1"></h1><p id="origin"></p></div>
+          <button id="open-details" type="button">Details</button>
+        </header>
+        <div class="chat-body">
+          <div class="chat-main">
+            <div class="transcript" id="transcript" role="region" aria-label="Chat messages" tabindex="0"><div id="messages"></div></div>
+            <form id="composer">
+              <label id="draft-label" for="draft"></label>
+              <div class="compose-box">
+                <textarea id="draft" rows="2" placeholder="Write a message"></textarea>
+                <div class="compose-actions">
+                  <span class="key-hint">Shift+Enter for a new line</span>
+                  <button id="route" type="button" aria-expanded="false" aria-controls="route-why"></button>
+                  <button id="send" type="submit" class="primary" disabled>Send</button>
+                </div>
+              </div>
+              <div id="route-why" class="why" hidden><span id="reason"></span><button id="more" type="button">More details</button></div>
+            </form>
+          </div>
+          <dialog id="detail-panel" aria-labelledby="detail-title">
+            <div class="drawer-head"><h2 id="detail-title">Reply details</h2><button id="close-details" type="button" autofocus>Close details</button></div>
+            <dl id="detail-content"></dl>
+          </dialog>
+        </div>
+      </section>
+    </main>
+  </div>
+  <div id="notice" class="sr-only" role="status"></div>
+</body>
+</html>

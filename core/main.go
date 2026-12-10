@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,18 +28,30 @@ func (a *App) dispatch(m M) any {
 		a.updating = true
 		return true
 	case "state":
-		p := a.rows("SELECT p.*,s.checked,s.issue AS syncIssue FROM projects p LEFT JOIN project_sync s ON s.projectId=p.id WHERE NOT EXISTS(SELECT 1 FROM project_visibility v WHERE v.projectId=p.id) ORDER BY p.created DESC,p.rowid DESC")
-		for _, r := range p {
-			r["route"] = unpack(str(r["route"]))
-			_, r["syncing"] = a.scans.Load(str(r["id"]))
-		}
 		a.jobsMu.Lock()
 		ps := []M{}
 		for _, v := range a.perms {
 			ps = append(ps, v.info)
 		}
 		a.jobsMu.Unlock()
-		return M{"accounts": a.accounts(), "projects": p, "conversations": a.chats(), "tasks": a.rows("SELECT " + taskFields + " FROM tasks WHERE NOT EXISTS(SELECT 1 FROM project_visibility v WHERE v.projectId=tasks.projectId) ORDER BY updated DESC,rowid DESC"), "approvals": ps}
+		var snapshot M
+		a.tx(func(q queries) {
+			accounts := q.accounts()
+			byID := make(map[string]M, len(accounts))
+			for _, r := range accounts {
+				byID[str(r["id"])] = r
+			}
+			projects := q.rows(projectSelect + ",s.checked,s.issue AS syncIssue" + projectFrom + " LEFT JOIN project_sync s ON s.projectId=p.id WHERE NOT EXISTS(SELECT 1 FROM project_visibility v WHERE v.projectId=p.id) ORDER BY p.created DESC,p.rowid DESC")
+			for _, p := range projects {
+				p["route"] = unpack(str(p["route"]))
+				p["paidAccountIds"] = list(unpack(str(p["paidAccountIds"])))
+				p["preview"] = routePreview(p, byID)
+				delete(p, "paidAccountIds")
+				_, p["syncing"] = a.scans.Load(str(p["id"]))
+			}
+			snapshot = M{"accounts": accounts, "presets": gatewayPresets, "projects": projects, "conversations": q.chats(), "tasks": q.rows("SELECT " + taskFields + " FROM tasks WHERE NOT EXISTS(SELECT 1 FROM project_visibility v WHERE v.projectId=tasks.projectId) ORDER BY updated DESC,rowid DESC"), "approvals": ps}
+		})
+		return snapshot
 	case "project.open":
 		requested, e := filepath.Abs(str(m["path"]))
 		must(e)
@@ -57,27 +71,45 @@ func (a *App) dispatch(m M) any {
 					route = append(route, str(r["id"]))
 				}
 			}
+			paid := []string{}
+			if len(route) == 0 {
+				for _, r := range q.rows("SELECT id FROM accounts WHERE connection='api' AND removedAt IS NULL ORDER BY (state='ready') DESC,rowid") {
+					aid := str(r["id"])
+					route = append(route, aid)
+					paid = append(paid, aid)
+				}
+			}
 			q.exec("INSERT INTO projects VALUES(?,?,?,?,?,?)", result, filepath.Base(dir), dir, root, js(route), now())
+			for _, aid := range paid {
+				q.exec("INSERT OR IGNORE INTO api_projects(projectId,accountId) VALUES(?,?)", result, aid)
+			}
 			q.exec("INSERT OR IGNORE INTO project_locations VALUES(?,?)", result, requested)
 		})
 		a.syncProject(result)
 		a.changed()
 		return result
-	case "project.sync", "project.hide", "project.rename", "chat.create", "chat.send", "chat.messages", "chat.archive", "chat.pin", "chat.rename":
+	case "project.sync", "project.hide", "project.rename", "chat.create", "chat.send", "chat.messages", "chat.search", "chat.archive", "chat.pin", "chat.rename":
 		return a.conversationAction(m)
 	case "project.route":
-		a.tx(func(q queries) { q.route(str(m["projectId"]), list(m["route"])) })
+		project := str(m["projectId"])
+		a.tx(func(q queries) { q.route(project, list(m["route"])) })
+		a.wakeWaiting(project)
 	case "history.list", "history.import":
 		return a.history(m)
 	case "task.create":
 		project := str(m["projectId"])
 		title, goal, accept := strings.TrimSpace(str(m["title"])), strings.TrimSpace(str(m["goal"])), strings.TrimSpace(str(m["acceptance"]))
-		check(title != "" && goal != "" && accept != "", "请填写任务名称、目标和验收条件")
+		atts := list(m["attachments"])
+		check(title != "" && (goal != "" || len(atts) > 0) && accept != "", "请填写任务名称、目标和验收条件")
+		if goal == "" {
+			goal = "请结合所附图片与文件完成开发目标。"
+		}
 		tid := uid()
 		a.tx(func(q queries) {
 			q.project(project)
 			q.exec("INSERT INTO tasks(id,projectId,title,goal,acceptance,state,created,updated) VALUES(?,?,?,?,?,'draft',?,?)", tid, project, title, goal, accept, now(), now())
-			q.event(tid, nil, "request", goal, "")
+			eid := q.eventWithID(tid, nil, "request", goal, "")
+			q.linkAttachments(eid, atts)
 		})
 		a.changed()
 		return tid
@@ -85,6 +117,89 @@ func (a *App) dispatch(m M) any {
 		a.answer(str(m["id"]), yes(m["allow"]))
 	case "account.add":
 		provider, conn := str(m["provider"]), str(m["connection"])
+		if provider == "gateway" {
+			conn = "api"
+			mode := first(str(m["gatewayMode"]), "custom")
+			check(oneOf(mode, "preset", "custom"), "请选择提供商类型")
+			presetID := strings.ToLower(strings.TrimSpace(str(m["presetId"])))
+			var preset *gatewayPreset
+			if mode == "preset" {
+				preset = findPreset(presetID)
+				check(preset != nil, "请选择内置模型提供商")
+			} else if presetID != "" {
+				check(providerSlugRE.MatchString(presetID), "Provider ID 需以小写字母开头，仅含小写字母、数字、连字符或下划线")
+			}
+			rawURL := strings.TrimSpace(str(m["baseUrl"]))
+			if rawURL == "" && preset != nil {
+				rawURL = preset.BaseURL
+			}
+			baseURL := normalizeBaseURL(rawURL)
+			wire := str(m["wireProtocol"])
+			if wire == "" && preset != nil {
+				wire = preset.WireProtocol
+			}
+			wire = first(wire, "openai-chat")
+			check(validWireProtocol(wire), "请选择有效的 API 协议")
+			runtimeMode := first(str(m["runtimeMode"]), "builtin")
+			check(oneOf(runtimeMode, "builtin", "cli"), "请选择有效的执行器模式")
+			customHeaders := normalizeCustomHeaders(str(m["customHeaders"]))
+			allowEmpty := yes(m["allowEmptyKey"]) || (preset != nil && preset.AllowEmptyKey)
+			catalog := cleanModelList(list(m["modelCatalog"]))
+			if len(catalog) == 0 && preset != nil {
+				catalog = cleanModelList(preset.DefaultModels)
+			}
+			model := strings.TrimSpace(str(m["model"]))
+			if model == "" && len(catalog) > 0 {
+				model = catalog[0]
+			}
+			if model != "" && !slices.Contains(catalog, model) {
+				catalog = append([]string{model}, catalog...)
+			}
+			key := strings.TrimSpace(str(m["key"]))
+			if key != "" {
+				check(!strings.ContainsAny(key, " \t\r\n") && len(key) <= 1024, "请输入有效的 API 密钥")
+			}
+			joinProjects := str(m["joinProjects"])
+			check(oneOf(joinProjects, "", "append", "prepend"), "无效的项目路由加入方式")
+			id = "gateway-" + uid()
+			hasKey := 0
+			keyRev := 0
+			if key != "" {
+				_, e := keyStore("save", id, key)
+				must(e)
+				hasKey = 1
+				keyRev = 1
+			}
+			a.tx(func(q queries) {
+				label := q.label(str(m["label"]), "")
+				q.exec(`INSERT INTO accounts(id,provider,label,connection,localProfile,gatewayMode,presetId,baseUrl,wireProtocol,model,modelCatalog,runtimeMode,allowEmptyKey,hasKey,keyRevision,customHeaders)
+					VALUES(?,?,?,'api',0,?,?,?,?,?,?,?,?,?,?,?)`,
+					id, provider, label, mode, presetID, baseURL, wire, model, js(catalog), runtimeMode, allowEmpty, hasKey, keyRev, customHeaders)
+				if joinProjects != "" {
+					for _, proj := range q.rows("SELECT id,route FROM projects WHERE NOT EXISTS(SELECT 1 FROM project_visibility v WHERE v.projectId=projects.id)") {
+						pid := str(proj["id"])
+						curRoute := list(unpack(str(proj["route"])))
+						if slices.Contains(curRoute, id) {
+							continue
+						}
+						if joinProjects == "prepend" {
+							curRoute = append([]string{id}, curRoute...)
+						} else {
+							curRoute = append(curRoute, id)
+						}
+						q.exec("UPDATE projects SET route=? WHERE id=?", js(curRoute), pid)
+						q.exec("INSERT OR IGNORE INTO api_projects(projectId,accountId) VALUES(?,?)", pid, id)
+						q.routeChanged(pid, curRoute)
+					}
+				}
+			})
+			if joinProjects != "" {
+				a.wakeWaiting("")
+			}
+			a.changed()
+			a.background(func() { a.refresh(id) })
+			return id
+		}
 		check(oneOf(provider, "codex", "claude", "gemini", "deepseek") && (conn == "native" || provider == "deepseek" && conn == "api"), "请选择有效的服务和连接方式")
 		id = provider + "-" + uid()
 		a.tx(func(q queries) {
@@ -95,6 +210,189 @@ func (a *App) dispatch(m M) any {
 		a.changed()
 		a.background(func() { a.refresh(id) })
 		return id
+	case "account.gateway":
+		key := strings.TrimSpace(str(m["key"]))
+		clearKey := yes(m["clearKey"])
+		if key != "" {
+			check(!strings.ContainsAny(key, " \t\r\n") && len(key) <= 1024, "请输入有效的 API 密钥")
+		}
+		a.tx(func(q queries) {
+			r := q.account(id)
+			q.idle(id)
+			check(r["provider"] == "gateway", "请选择模型 API 账号")
+			mode := first(str(m["gatewayMode"]), str(r["gatewayMode"]), "custom")
+			check(oneOf(mode, "preset", "custom"), "请选择提供商类型")
+			presetID := strings.ToLower(strings.TrimSpace(first(str(m["presetId"]), str(r["presetId"]))))
+			var preset *gatewayPreset
+			if mode == "preset" {
+				preset = findPreset(presetID)
+				check(preset != nil, "请选择内置模型提供商")
+			} else if presetID != "" {
+				check(providerSlugRE.MatchString(presetID), "Provider ID 需以小写字母开头，仅含小写字母、数字、连字符或下划线")
+			}
+			rawURL := strings.TrimSpace(str(m["baseUrl"]))
+			if rawURL == "" && preset != nil {
+				rawURL = preset.BaseURL
+			}
+			baseURL := normalizeBaseURL(rawURL)
+			wire := first(str(m["wireProtocol"]), str(r["wireProtocol"]), "openai-chat")
+			check(validWireProtocol(wire), "请选择有效的 API 协议")
+			runtimeMode := first(str(m["runtimeMode"]), str(r["runtimeMode"]), "builtin")
+			check(oneOf(runtimeMode, "builtin", "cli"), "请选择有效的执行器模式")
+			customHeaders := normalizeCustomHeaders(str(m["customHeaders"]))
+			allowEmpty := yes(m["allowEmptyKey"])
+			catalog := cleanModelList(list(m["modelCatalog"]))
+			model := strings.TrimSpace(str(m["model"]))
+			if model != "" && !slices.Contains(catalog, model) {
+				catalog = append([]string{model}, catalog...)
+			}
+			hasKey := yes(r["hasKey"])
+			keyRev := int(num(r["keyRevision"]))
+			if key != "" {
+				_, e := keyStore("save", id, key)
+				must(e)
+				hasKey = true
+				keyRev++
+			} else if clearKey {
+				_, e := keyStore("remove", id, "")
+				must(e)
+				hasKey = false
+				keyRev++
+			}
+			changedEndpoint := baseURL != r["baseUrl"] || wire != r["wireProtocol"] || model != r["model"] || runtimeMode != r["runtimeMode"] || customHeaders != r["customHeaders"] || key != "" || clearKey
+			if changedEndpoint {
+				q.exec(`UPDATE accounts SET gatewayMode=?,presetId=?,baseUrl=?,wireProtocol=?,model=?,modelCatalog=?,runtimeMode=?,allowEmptyKey=?,hasKey=?,keyRevision=?,customHeaders=?,state='unknown',buckets='[]',observed=NULL,quotaStale=1 WHERE id=?`,
+					mode, presetID, baseURL, wire, model, js(catalog), runtimeMode, allowEmpty, hasKey, keyRev, customHeaders, id)
+				q.exec("DELETE FROM cooldowns WHERE accountId=?", id)
+			} else {
+				q.exec(`UPDATE accounts SET gatewayMode=?,presetId=?,modelCatalog=?,allowEmptyKey=?,customHeaders=? WHERE id=?`,
+					mode, presetID, js(catalog), allowEmpty, customHeaders, id)
+			}
+		})
+		a.changed()
+		return a.refreshAfterEdit(id)
+	case "account.clone":
+		copyKey := yes(m["copyKey"])
+		src := a.account(id)
+		check(src["provider"] == "gateway", "仅模型 API 账号支持复制网关配置")
+		newID := "gateway-" + uid()
+		hasKey := 0
+		keyRev := 0
+		if copyKey && yes(src["hasKey"]) {
+			k, e := keyStore("read", id, "")
+			must(e)
+			if k != "" {
+				_, e = keyStore("save", newID, k)
+				must(e)
+				hasKey = 1
+				keyRev = 1
+			}
+		}
+		a.tx(func(q queries) {
+			baseLabel := strings.TrimSpace(str(src["label"]))
+			candidate := baseLabel + " 2"
+			for n := 2; q.one("SELECT 1 FROM accounts WHERE label=? COLLATE NOCASE AND removedAt IS NULL", candidate) != nil; n++ {
+				candidate = fmt.Sprintf("%s %d", baseLabel, n+1)
+			}
+			q.exec(`INSERT INTO accounts(id,provider,label,connection,localProfile,gatewayMode,presetId,baseUrl,wireProtocol,model,modelCatalog,runtimeMode,allowEmptyKey,hasKey,keyRevision,customHeaders)
+				VALUES(?, 'gateway', ?, 'api', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				newID, candidate, src["gatewayMode"], src["presetId"], src["baseUrl"], src["wireProtocol"], src["model"], js(list(src["modelCatalog"])), src["runtimeMode"], yes(src["allowEmptyKey"]), hasKey, keyRev, src["customHeaders"])
+		})
+		a.changed()
+		a.background(func() { a.refresh(newID) })
+		return newID
+	case "account.selectModel":
+		nextModel := strings.TrimSpace(str(m["model"]))
+		check(nextModel != "" && len(nextModel) <= 200, "请选择有效的模型")
+		a.tx(func(q queries) {
+			r := q.account(id)
+			q.idle(id)
+			check(r["provider"] == "gateway", "仅模型 API 账号支持直接切换模型")
+			catalog := cleanModelList(list(r["modelCatalog"]))
+			if !slices.Contains(catalog, nextModel) {
+				catalog = append([]string{nextModel}, catalog...)
+			}
+			wire := first(str(r["wireProtocol"]), "openai-chat")
+			modeTag := "内置执行器"
+			if r["runtimeMode"] == "cli" {
+				modeTag = "本机 CLI"
+			}
+			identityText := str(r["identity"])
+			if r["state"] == "ready" && str(r["baseUrl"]) != "" {
+				identityText = gatewayHost(str(r["baseUrl"])) + " · " + nextModel
+			}
+			detail := r["detail"]
+			if r["state"] == "ready" {
+				detail = protocolLabel(wire) + " · " + modeTag + " · " + nextModel
+			}
+			q.exec("UPDATE accounts SET model=?,modelCatalog=?,identity=?,detail=? WHERE id=?", nextModel, js(catalog), identityText, detail, id)
+		})
+		a.changed()
+		return a.account(id)
+	case "account.test":
+		rawURL := strings.TrimSpace(str(m["baseUrl"]))
+		if rawURL == "" && str(m["presetId"]) != "" {
+			if preset := findPreset(str(m["presetId"])); preset != nil {
+				rawURL = preset.BaseURL
+			}
+		}
+		baseURL := normalizeBaseURL(rawURL)
+		wire := first(str(m["wireProtocol"]), "openai-chat")
+		check(validWireProtocol(wire), "请选择有效的 API 协议")
+		model := strings.TrimSpace(str(m["model"]))
+		customHeaders := normalizeCustomHeaders(str(m["customHeaders"]))
+		key := strings.TrimSpace(str(m["key"]))
+		if key == "" && id != "" {
+			var e error
+			key, e = keyStore("read", id, "")
+			must(e)
+		}
+		res := testGatewayInference(a.ctx, baseURL, wire, model, key, customHeaders)
+		if id != "" && strings.TrimSpace(str(m["key"])) == "" {
+			a.tx(func(q queries) {
+				cur := q.lookupAccount(id)
+				if cur != nil && cur["provider"] == "gateway" && cur["baseUrl"] == baseURL && cur["wireProtocol"] == wire && cur["model"] == model {
+					detail := fmt.Sprintf("%s · 实测连通 %d ms · %s", protocolLabel(wire), res["latencyMs"], model)
+					q.exec("UPDATE accounts SET state='ready',identity=?,detail=?,observed=? WHERE id=?", gatewayHost(baseURL)+" · "+model, detail, now(), id)
+				}
+			})
+			a.changed()
+		}
+		return res
+	case "account.models":
+		rawURL := strings.TrimSpace(str(m["baseUrl"]))
+		if rawURL == "" && str(m["presetId"]) != "" {
+			if preset := findPreset(str(m["presetId"])); preset != nil {
+				rawURL = preset.BaseURL
+			}
+		}
+		baseURL := normalizeBaseURL(rawURL)
+		wire := first(str(m["wireProtocol"]), "openai-chat")
+		check(validWireProtocol(wire), "请选择有效的 API 协议")
+		customHeaders := normalizeCustomHeaders(str(m["customHeaders"]))
+		key := strings.TrimSpace(str(m["key"]))
+		if key == "" && id != "" {
+			var e error
+			key, e = keyStore("read", id, "")
+			must(e)
+			if customHeaders == "" {
+				customHeaders = str(a.lookupAccount(id)["customHeaders"])
+			}
+		}
+		cctx, cancel := context.WithTimeout(a.ctx, 20*time.Second)
+		defer cancel()
+		models, status, err := fetchGatewayModels(cctx, baseURL, wire, key, customHeaders)
+		if err != nil {
+			if status == 401 || status == 403 {
+				panic(fmt.Errorf("API 密钥鉴权失败 (HTTP %d)，请核对密钥", status))
+			}
+			if status == 404 || status == 405 {
+				panic(fmt.Errorf("该网关未开放 /models 模型列表接口 (HTTP %d)，请直接手动添加模型 ID", status))
+			}
+			panic(fmt.Errorf("获取可用模型失败 · %s", err))
+		}
+		check(len(models) > 0, "接口未返回可用模型列表，请直接手动添加模型 ID")
+		return models
 	case "account.rename":
 		a.tx(func(q queries) {
 			q.account(id)
@@ -109,9 +407,7 @@ func (a *App) dispatch(m M) any {
 		}
 		return ""
 	case "account.refresh":
-		r := a.refresh(id)
-		a.refreshed(id)
-		return r
+		return a.refresh(id)
 	case "account.bind":
 		v := identity(str(m["identity"]))
 		check(emailRE.MatchString(v), "请输入有效的 Google 邮箱")
@@ -122,6 +418,7 @@ func (a *App) dispatch(m M) any {
 			check(q.one("SELECT 1 FROM accounts WHERE provider='gemini' AND id<>? AND removedAt IS NULL AND identity=? COLLATE NOCASE", id, v) == nil, "这个身份已绑定其他账号")
 			if r["identity"] != v {
 				q.exec("UPDATE accounts SET identity=?,state='unknown',buckets='[]',observed=NULL,quotaStale=1,detail='等待核对官方身份' WHERE id=?", v, id)
+				q.exec("DELETE FROM cooldowns WHERE accountId=?", id)
 			}
 		})
 	case "account.desktopSources":
@@ -143,6 +440,7 @@ func (a *App) dispatch(m M) any {
 			check(q.one("SELECT 1 FROM accounts WHERE id<>? AND removedAt IS NULL AND desktopOrg=?", id, key) == nil, "桌面记录已绑定其他账号")
 			if key != r["desktopOrg"] {
 				q.exec("UPDATE accounts SET desktopOrg=?,buckets='[]',observed=NULL,quotaSource='',quotaStale=1 WHERE id=?", key, id)
+				q.exec("DELETE FROM cooldowns WHERE accountId=?", id)
 			}
 		})
 		a.changed()
@@ -159,6 +457,7 @@ func (a *App) dispatch(m M) any {
 			local := conn == "native" && q.one("SELECT 1 FROM accounts WHERE provider='deepseek' AND id<>? AND removedAt IS NULL AND localProfile=1 AND connection='native'", id) == nil
 			q.exec("UPDATE accounts SET connection=?,localProfile=?,identity='',nativeSubject='',executable='',buckets='[]',observed=NULL,state='unknown',quotaStale=1,quotaSource='' WHERE id=?", conn, local, id)
 			q.exec("DELETE FROM api_projects WHERE accountId=?", id)
+			q.exec("DELETE FROM cooldowns WHERE accountId=?", id)
 		})
 		a.changed()
 		return a.refreshAfterEdit(id)
@@ -189,6 +488,9 @@ func (a *App) dispatch(m M) any {
 				}
 				check(!same, "此登录目录已绑定其他账号")
 			}
+			if a.profile(r) != path {
+				q.exec("DELETE FROM cooldowns WHERE accountId=?", id)
+			}
 			q.exec("UPDATE accounts SET profile=?,identity='',nativeSubject='',desktopOrg='',quotaSource='',buckets='[]',observed=NULL,quotaStale=1,state='unknown' WHERE id=?", path, id)
 		})
 		a.changed()
@@ -213,21 +515,30 @@ func (a *App) dispatch(m M) any {
 		must(openExternal(path))
 		a.watchLogin(id)
 	case "account.key":
-		r := a.account(id)
-		a.idle(id)
-		check(r["provider"] == "deepseek" && r["connection"] == "api", "请选择 DeepSeek API 连接")
 		key := strings.TrimSpace(str(m["key"]))
-		check(keyRE.MatchString(key), "请输入有效的 API Key")
-		_, e := platformKey("save", id, key)
-		must(e)
-		if a.one("SELECT 1 FROM accounts WHERE id=? AND removedAt IS NULL AND connection='api'", id) == nil {
-			_, _ = platformKey("remove", id, "")
-			panic(fmt.Errorf("连接已更改"))
-		}
-		r = a.refreshAfterEdit(id)
-		a.refreshed(id)
-		return r
+		a.tx(func(q queries) {
+			r := q.account(id)
+			q.idle(id)
+			if r["provider"] == "gateway" {
+				check(!strings.ContainsAny(key, " \t\r\n") && len(key) >= 1 && len(key) <= 1024, "请输入有效的 API Key")
+			} else {
+				check(r["provider"] == "deepseek" && r["connection"] == "api", "请选择 API 连接")
+				check(keyRE.MatchString(key), "请输入有效的 API Key")
+			}
+			_, e := keyStore("save", id, key)
+			must(e)
+			// The balance API supplies no identity. A new key starts a new scope for observations and native sessions.
+			q.exec("UPDATE accounts SET hasKey=1,keyRevision=keyRevision+1,state='unknown',buckets='[]',observed=NULL,quotaStale=1 WHERE id=?", id)
+			q.exec("DELETE FROM cooldowns WHERE accountId=?", id)
+		})
+		return a.refreshAfterEdit(id)
 	default:
+		if strings.HasPrefix(kind, "plugin.") {
+			return a.pluginAction(m)
+		}
+		if strings.HasPrefix(kind, "attachment.") {
+			return a.attachmentAction(m)
+		}
 		if strings.HasPrefix(kind, "task.") {
 			return a.taskAction(m)
 		}
@@ -251,7 +562,7 @@ func (a *App) refreshAfterEdit(id string) M {
 func (a *App) clearKeys() {
 	for _, r := range a.rows("SELECT accountId FROM pending_key_removal") {
 		id := str(r["accountId"])
-		if _, e := platformKey("remove", id, ""); e == nil {
+		if _, e := keyStore("remove", id, ""); e == nil {
 			a.exec("DELETE FROM pending_key_removal WHERE accountId=?", id)
 		}
 	}
@@ -265,7 +576,6 @@ func (a *App) watchLogin(id string) {
 			}
 			r := a.refresh(id)
 			if r["state"] == "ready" {
-				a.refreshed(id)
 				return
 			}
 			if !delay(a.ctx, 5*time.Second) {
@@ -296,7 +606,7 @@ func (a *App) monitor() {
 						if a.ctx.Err() != nil {
 							return
 						}
-						_ = try(func() { a.refresh(id); a.refreshed(id) })
+						_ = try(func() { a.refresh(id) })
 					}
 				}()
 			}
@@ -312,7 +622,7 @@ func (a *App) monitor() {
 		for delay(a.ctx, 4*time.Second) {
 			tick++
 			if tick%4 == 0 {
-				a.tick()
+				a.wakeWaiting("")
 			}
 			f, e := os.Stat(filepath.Join(systemConfig(), "Claude", "plan-usage-history.json"))
 			if e != nil || f.ModTime().UnixNano() == stamp {

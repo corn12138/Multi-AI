@@ -245,3 +245,21 @@ func TestRunnerHistoryMatchesOnlyItsProfile(t *testing.T) {
 		t.Fatal("assistant reply was truncated")
 	}
 }
+func TestMessageSearch(t *testing.T) {
+	a := fixture(t)
+	p := str(a.dispatch(M{"type": "project.open", "path": t.TempDir()}))
+	shown := str(a.dispatch(M{"type": "chat.create", "projectId": p}))
+	archived := str(a.dispatch(M{"type": "chat.create", "projectId": p}))
+	a.exec("INSERT INTO conversation_messages VALUES(?,0,'user','Where does splitRows drop blank lines?',10)", shown)
+	a.exec("INSERT INTO conversation_messages VALUES(?,1,'assistant','splitRows keeps the original line numbers.',11)", shown)
+	a.exec("INSERT INTO conversation_messages VALUES(?,2,'note','splitRows internal note',12)", shown)
+	a.exec("INSERT INTO conversation_messages VALUES(?,0,'user','splitRows in an archived chat',13)", archived)
+	a.dispatch(M{"type": "chat.archive", "chatId": archived, "value": true})
+	hits := a.dispatch(M{"type": "chat.search", "query": "SPLITROWS"}).([]M)
+	if len(hits) != 2 || hits[0]["chatId"] != shown || hits[0]["role"] != "assistant" || hits[1]["role"] != "user" {
+		t.Fatalf("search should list visible user and assistant messages, newest first: %v", hits)
+	}
+	if empty := a.dispatch(M{"type": "chat.search", "query": "orchid-zipper-842"}).([]M); len(empty) != 0 {
+		t.Fatalf("no match should return an empty list: %v", empty)
+	}
+}

@@ -126,14 +126,8 @@ export async function verifyLiveTasks(client, temp, ready, handoff) {
       const db = new DatabaseSync(path.join(temp, 'workbench.sqlite'));
       try {
         db.prepare(
-          'INSERT OR REPLACE INTO cooldowns(taskId,provider,accountId,untilTime,blockedAt) VALUES(?,?,?,?,?)',
-        ).run(
-          taskId,
-          route[0].provider,
-          route[0].id,
-          Date.now() + 480000,
-          Date.now(),
-        );
+          'INSERT OR REPLACE INTO cooldowns(accountId,untilTime,blockedAt) VALUES(?,?,?)',
+        ).run(route[0].id, Date.now() + 480000, Date.now());
       } finally {
         db.close();
       }

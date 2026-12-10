@@ -119,7 +119,16 @@ func (a *App) histories(p M) map[string]candidate {
 		}
 		root := a.profile(acct)
 		provider := str(acct["provider"])
-		if acct["connection"] == "api" {
+		if provider == "gateway" {
+			if first(str(acct["runtimeMode"]), "builtin") != "cli" {
+				continue
+			}
+			if str(acct["wireProtocol"]) == "anthropic" {
+				provider = "claude"
+			} else {
+				provider = "codex"
+			}
+		} else if acct["connection"] == "api" {
 			provider = "codex"
 		}
 		root, err := filepath.EvalSymlinks(root)

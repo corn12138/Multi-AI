@@ -84,8 +84,27 @@ func TestMain(m *testing.M) {
 	}
 	os.Exit(m.Run())
 }
+func waitFixtureProbe(gate string) {
+	if gate == "" {
+		return
+	}
+	must(os.WriteFile(gate+".started", nil, 0600))
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(gate); err == nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
 func fixtureClient() {
 	args := strings.Join(os.Args[1:], " ")
+	var account M
+	if profile := os.Getenv("CODEX_HOME"); profile != "" {
+		if raw, err := os.ReadFile(filepath.Join(profile, "fixture-account.json")); err == nil {
+			account = obj(unpack(string(raw)))
+		}
+	}
 	write := func(m M) { json.NewEncoder(os.Stdout).Encode(m) }
 	if strings.Contains(args, "--patch") {
 		write(M{"method": "multi-ai/account", "params": M{"state": "signed-in", "subject": hash("test harness"), "label": "Test Harness", "wallets": []M{{"currency": "CNY", "balance": "5"}}}})
@@ -97,6 +116,8 @@ func fixtureClient() {
 		return
 	}
 	if os.Args[1] == "--settings" {
+		gate, _ := os.ReadFile(filepath.Join(os.Getenv("HOME"), "fixture-probe-gate"))
+		waitFixtureProbe(string(gate))
 		cmd := str(obj(obj(unpack(os.Args[2]))["statusLine"])["command"])
 		s := exec.Command("/bin/sh", "-c", cmd)
 		s.Stdin = strings.NewReader(js(M{"email": filepath.Base(os.Getenv("HOME")) + "@example.invalid"}))
@@ -117,18 +138,25 @@ func fixtureClient() {
 		}
 		data := M{}
 		params := obj(r["params"])
-		mode := os.Getenv("MULTI_AI_TEST_OUTCOME")
+		mode := first(str(account["outcome"]), os.Getenv("MULTI_AI_TEST_OUTCOME"))
 		emit := func(method string, p M) { write(M{"method": method, "params": p}) }
 		switch r["method"] {
 		case "initialize":
 			data = M{"protocolVersion": 1}
 		case "account/read":
-			data = M{"account": M{"type": "chatgpt", "email": "owner@example.invalid"}}
+			data = M{"account": M{"type": "chatgpt", "email": first(str(account["email"]), "owner@example.invalid")}}
 		case "account/rateLimits/read":
+			waitFixtureProbe(str(account["probeGate"]))
 			data = M{"rateLimits": M{"primary": M{"usedPercent": 20, "windowDurationMins": 300}}}
+			if limits := obj(account["limits"]); limits != nil {
+				data = limits
+			}
 		case "model/list":
 			data = M{"data": []M{{"model": "fixture", "isDefault": true}}}
 		case "thread/start", "thread/resume":
+			if os.Getenv("MULTI_AI_CAPTURE_CHAT") == "1" {
+				must(os.WriteFile(filepath.Join(os.Getenv("CODEX_HOME"), "fixture-thread-method"), []byte(str(r["method"])), 0600))
+			}
 			data = M{"thread": M{"id": "thread-1"}}
 		case "turn/start":
 			data = M{"turn": M{"id": "turn-1"}}
@@ -148,6 +176,9 @@ func fixtureClient() {
 			}
 			if mode == "quota" || mode == "interrupted" {
 				os.WriteFile("first.txt", []byte("first agent evidence"), 0600)
+				if limits := obj(account["updatedLimits"]); limits != nil {
+					emit("account/rateLimits/updated", limits)
+				}
 				emit("turn/completed", M{"turn": M{"status": "failed", "error": M{"message": "insufficient_quota"}}})
 			} else if mode == "429" {
 				emit("turn/completed", M{"turn": M{"status": "failed", "error": M{"message": "HTTP 429"}}})
@@ -236,7 +267,7 @@ func TestIdentityAndIsolatedProfile(t *testing.T) {
 	if r := a.refresh("codex-a"); r["state"] != "ready" || len(maps(r["buckets"])) != 1 {
 		t.Fatal(r)
 	}
-	if r := a.refresh("codex-b"); r["state"] != "login" || r["observed"] != nil {
+	if r := a.refresh("codex-b"); r["state"] != "mismatch" || r["observed"] != nil {
 		t.Fatal(r)
 	}
 	a.exec("UPDATE accounts SET buckets='[{\"remaining\":59}]',observed=7,identity='other@example.invalid' WHERE id='codex-b'")
