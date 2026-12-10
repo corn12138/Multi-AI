@@ -13,5 +13,14 @@
         "trafficLightPosition": { "x": 14, "y": 14 }
       }
     ]
+  },
+  "bundle": {
+    "externalBin": [
+      "binaries/multi-ai-core",
+      "binaries/multi-ai-platform"
+    ],
+    "macOS": {
+      "signingIdentity": "-"
+    }
   }
 }
