@@ -2,9 +2,31 @@
 .legacy {
   font: 14px/1.55 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft Yahei',
     sans-serif;
-  color: #232d29;
-  background: #f6f7f4;
+  color: var(--text);
+  background: var(--bg);
   font-synthesis: none;
+}
+/* Colours the shared tokens lack. --edge outlines controls: in dark mode --line vanishes against
+   --raised, so it steps up there. The three hues only tell providers and
+   plugin sources apart. */
+.legacy {
+  --edge: var(--line);
+  --violet: #5d5394;
+  --violet-bg: #eceafa;
+  --blue: #2f6199;
+  --blue-bg: #e2ecf8;
+  --teal: #226156;
+  --teal-bg: #dff0ec;
+}
+.dark .legacy {
+  color-scheme: dark;
+  --edge: var(--line-strong);
+  --violet: #c3b9f2;
+  --violet-bg: #2c2843;
+  --blue: #9cc5f0;
+  --blue-bg: #1b2d42;
+  --teal: #8ad3c5;
+  --teal-bg: #16342f;
 }
 .legacy, .legacy * {
   box-sizing: border-box;
@@ -21,8 +43,8 @@
 .legacy button {
   cursor: pointer;
   color: inherit;
-  background: white;
-  border: 1px solid #dbe1da;
+  background: var(--raised);
+  border: 1px solid var(--edge);
   border-radius: 8px;
   padding: 8px 13px;
   display: inline-flex;
@@ -32,8 +54,8 @@
   line-height: 1.45;
 }
 .legacy button:hover {
-  background: #eff3ed;
-  border-color: #bccbbf;
+  background: var(--hover);
+  border-color: var(--edge);
 }
 .legacy button:disabled {
   opacity: 0.45;
@@ -44,17 +66,17 @@
 .legacy input:focus-visible,
 .legacy select:focus-visible,
 .legacy textarea:focus-visible {
-  outline: 2px solid #23845e;
+  outline: 2px solid var(--focus);
   outline-offset: 3px;
 }
 .legacy button.primary {
-  background: #245d47;
-  color: #fff;
-  border-color: #245d47;
+  background: var(--brand);
+  color: var(--brand-ink);
+  border-color: var(--brand);
   font-weight: 600;
 }
 .legacy button.primary:hover {
-  background: #194c39;
+  background: var(--brand-hover);
 }
 .legacy button.text,
 .legacy button.icon-button {
@@ -62,7 +84,7 @@
   background: transparent;
 }
 .legacy .text {
-  color: #35674f;
+  color: var(--brand);
 }
 .legacy .icon-button {
   padding: 7px;
@@ -287,7 +309,7 @@
 .legacy .muted,
 .legacy .intro,
 .legacy .subpath {
-  color: #647269;
+  color: var(--text-3);
 }
 .legacy .metrics {
   display: grid;
@@ -299,9 +321,9 @@
 .legacy .surface,
 .legacy .account-card,
 .legacy .start-panel {
-  border: 1px solid #dce2d9;
+  border: 1px solid var(--line);
   border-radius: 13px;
-  background: #fff;
+  background: var(--raised);
 }
 .legacy .metric {
   padding: 15px 19px 12px;
@@ -310,11 +332,11 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  color: #59685d;
+  color: var(--text-3);
   font-size: 12px;
 }
 .legacy .metric svg {
-  color: #6e8b73;
+  color: var(--text-3);
 }
 .legacy .metric b,
 .legacy .card-bottom,
@@ -352,7 +374,7 @@
 .legacy .start-panel p,
 .legacy .intro {
   font-size: 13px;
-  color: #526759;
+  color: var(--text-2);
   line-height: 1.75;
 }
 .legacy .start-panel p {
@@ -401,24 +423,24 @@
   flex-shrink: 0;
 }
 .legacy .mark.codex {
-  background: #e5eee8;
-  color: #345445;
+  background: var(--brand-soft);
+  color: var(--brand-text);
 }
 .legacy .mark.claude {
-  background: #f6e7dd;
-  color: #ad613c;
+  background: var(--att-bg);
+  color: var(--att);
 }
 .legacy .mark.gemini {
-  background: #eceafa;
-  color: #6a60a2;
+  background: var(--violet-bg);
+  color: var(--violet);
 }
 .legacy .mark.deepseek {
-  background: #e2ecf8;
-  color: #4378b2;
+  background: var(--blue-bg);
+  color: var(--blue);
 }
 .legacy .mark.gateway {
-  background: #dff0ec;
-  color: #266b61;
+  background: var(--teal-bg);
+  color: var(--teal);
 }
 .legacy .tag {
   font-size: 10px;
@@ -427,9 +449,9 @@
   gap: 5px;
   padding: 3px 7px;
   border-radius: 6px;
-  background: #f1f3ef;
+  background: var(--bg);
   line-height: 1.5;
-  color: #58665e;
+  color: var(--text-3);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -437,18 +459,18 @@
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: #96a099;
+  background: var(--line-strong);
 }
 .legacy .state-running,
 .legacy .account-ready,
 .legacy .state-done {
-  background: #e5f2e6;
-  color: #336641;
+  background: var(--ok-bg);
+  color: var(--ok);
 }
 .legacy .state-running i,
 .legacy .account-ready i,
 .legacy .state-done i {
-  background: #579360;
+  background: var(--ok);
 }
 .legacy .state-waiting,
 .legacy .state-attention,
@@ -456,8 +478,8 @@
 .legacy .account-mismatch,
 .legacy .account-offline,
 .legacy .account-missing {
-  background: #fbefde;
-  color: #936b31;
+  background: var(--wait-bg);
+  color: var(--wait);
 }
 .legacy .state-review {
   background: #e8edf9;
@@ -568,11 +590,11 @@
 }
 .legacy .empty {
   text-align: center;
-  color: #59685f;
+  color: var(--text-3);
   padding: 31px 20px;
 }
 .legacy .empty strong {
-  color: #33463a;
+  color: var(--text);
 }
 .legacy .empty p {
   font-size: 12px;
@@ -722,18 +744,12 @@
   color: white;
 }
 .legacy dialog {
-  color: inherit;
-  background: #fafbf8;
-  border: 1px solid #ced8cc;
-  border-radius: 16px;
-  box-shadow: 0 24px 100px #12221d44;
   padding: 23px 25px;
   width: min(565px, 88vw);
   max-height: 85vh;
   overflow: auto;
 }
 .legacy dialog::backdrop {
-  background: #14271e52;
   backdrop-filter: blur(2px);
 }
 .legacy .dialog-head {
@@ -751,9 +767,9 @@
 .legacy input,
 .legacy select,
 .legacy textarea {
-  border: 1px solid #cfd9ce;
-  color: #243c2b;
-  background: white;
+  border: 1px solid var(--edge);
+  color: var(--text);
+  background: var(--raised);
   border-radius: 7px;
   padding: 9px 11px;
 }
@@ -778,13 +794,13 @@
   cursor: pointer;
 }
 .legacy .checkbox-inline input {
-  accent-color: #245d47;
+  accent-color: var(--brand);
 }
 .legacy .mode-seg {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: 4px;
-  background: #ecefe9;
+  background: var(--side);
   padding: 4px;
   border-radius: 10px;
   margin-bottom: 14px;
@@ -795,19 +811,19 @@
   padding: 7px 10px;
   border-radius: 7px;
   font-size: 12.5px;
-  color: #54655b;
+  color: var(--text-2);
 }
 .legacy .mode-seg button.active {
-  background: #fff;
-  color: #1f3d2f;
+  background: var(--raised);
+  color: var(--text);
   font-weight: 600;
   box-shadow: 0 1px 3px #16291f17;
 }
 .legacy .gateway-models {
-  border: 1px solid #d7e0d5;
+  border: 1px solid var(--line);
   border-radius: 10px;
   padding: 12px 14px;
-  background: #f5f7f3;
+  background: var(--bg);
   margin: 14px 0;
 }
 .legacy .gateway-models-head {
@@ -830,12 +846,12 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  background: #fff;
-  border: 1px solid #cfd9ce;
+  background: var(--raised);
+  border: 1px solid var(--edge);
   border-radius: 7px;
   padding: 4px 9px;
   margin-top: 8px;
-  color: #6a7a70;
+  color: var(--text-3);
 }
 .legacy .gateway-model-filter input {
   border: 0;
@@ -850,7 +866,7 @@
   font-family: 'SFMono-Regular', ui-monospace, Menlo, monospace;
   font-size: 11px;
   font-weight: 400;
-  color: #4f6758;
+  color: var(--text-2);
   word-break: break-all;
 }
 .legacy .label-row {
@@ -860,14 +876,14 @@
   gap: 8px;
 }
 .legacy .danger-text {
-  color: #9c3832;
+  color: var(--fail);
   font-size: 12px;
   padding: 0 2px;
 }
 .legacy .test-feedback {
-  background: #e7f2eb;
-  color: #21533b;
-  border: 1px solid #c5dece;
+  background: var(--ok-bg);
+  color: var(--ok);
+  border: 1px solid var(--line);
   border-radius: 7px;
   padding: 8px 11px;
   font-size: 12.5px;
@@ -881,8 +897,8 @@
   font-size: 12.5px;
 }
 .legacy .smart-paste-box {
-  background: #f3f6f1;
-  border: 1px solid #d5ded3;
+  background: var(--bg);
+  border: 1px solid var(--line);
   border-radius: 9px;
   padding: 10px 12px;
   margin-top: 4px;
@@ -898,7 +914,7 @@
 .legacy .clone-actions {
   margin: 14px 0;
   padding-top: 12px;
-  border-top: 1px solid #e3e8e0;
+  border-top: 1px solid var(--line);
 }
 .legacy .clone-actions .actions {
   margin-top: 8px;
@@ -925,9 +941,13 @@
 .legacy .plugin-card {
   padding: 16px 19px;
 }
+/* Dimmed by colour, not opacity: the text and the switch on a disabled card still have to be readable. */
 .legacy .plugin-card.disabled {
-  opacity: 0.72;
-  background: #fafbf9;
+  background: var(--surface);
+}
+.legacy .plugin-card.disabled strong,
+.legacy .plugin-card.disabled .plugin-desc {
+  color: var(--text-3);
 }
 .legacy .plugin-card-main {
   display: flex;
@@ -954,30 +974,30 @@
   font-weight: 600;
   padding: 2px 8px;
   border-radius: 6px;
-  background: #e6efe8;
-  color: #2f5b43;
+  background: var(--brand-soft);
+  color: var(--brand-text);
 }
 .legacy .eco-claude {
-  background: #f6e7dd;
-  color: #ad613c;
+  background: var(--att-bg);
+  color: var(--att);
 }
 .legacy .eco-gemini {
-  background: #eceafa;
-  color: #6a60a2;
+  background: var(--violet-bg);
+  color: var(--violet);
 }
 .legacy .eco-workspace {
-  background: #e2ecf8;
-  color: #3a6fa8;
+  background: var(--blue-bg);
+  color: var(--blue);
 }
 .legacy .eco-custom,
 .legacy .eco-agents {
-  background: #dff0ec;
-  color: #266b61;
+  background: var(--teal-bg);
+  color: var(--teal);
 }
 .legacy .plugin-desc {
   margin-top: 6px;
   font-size: 13px;
-  color: #4d5e54;
+  color: var(--text-2);
   line-height: 1.55;
 }
 .legacy .plugin-counts {
@@ -986,7 +1006,7 @@
   gap: 10px;
   margin-top: 8px;
   font-size: 11.5px;
-  color: #63756a;
+  color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
 .legacy .plugin-card-actions {
@@ -1005,25 +1025,25 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #9ca79f;
+  background: var(--line-strong);
 }
 .legacy .plugin-toggle.on {
-  border-color: #9dc5ab;
-  background: #e8f3eb;
-  color: #21543b;
+  border-color: var(--edge);
+  background: var(--brand-soft);
+  color: var(--brand-text);
   font-weight: 600;
 }
 .legacy .plugin-toggle.on i {
-  background: #2f8355;
+  background: var(--ok);
 }
 .legacy .plugin-details {
   margin-top: 12px;
   padding-top: 10px;
-  border-top: 1px solid #ebefe8;
+  border-top: 1px solid var(--line);
 }
 .legacy .plugin-details summary {
   font-size: 12px;
-  color: #4d6757;
+  color: var(--text-2);
 }
 .legacy .plugin-detail-body {
   margin-top: 10px;
@@ -1034,7 +1054,7 @@
 .legacy .plugin-subblock h4 {
   margin: 0 0 6px;
   font-size: 12px;
-  color: #365040;
+  color: var(--text-2);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1050,18 +1070,18 @@
   gap: 10px;
   font-size: 12px;
   padding: 4px 0;
-  border-bottom: 1px dashed #e6ebe4;
+  border-bottom: 1px dashed var(--line);
 }
 .legacy .plugin-subblock code {
   font-family: 'SFMono-Regular', ui-monospace, Menlo, monospace;
-  background: #eff3ec;
+  background: var(--code-bg);
   padding: 1px 6px;
   border-radius: 5px;
-  color: #244b37;
+  color: var(--brand-text);
   flex-shrink: 0;
 }
 .legacy .plugin-subblock li span {
-  color: #5b6c61;
+  color: var(--text-2);
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -1075,12 +1095,12 @@
   }
 }
 .legacy .gateway-models-empty {
-  border: 1px dashed #c8d3c6;
+  border: 1px dashed var(--edge);
   border-radius: 8px;
   padding: 14px 12px;
   margin-top: 9px;
   font-size: 12px;
-  color: #627268;
+  color: var(--text-3);
   text-align: center;
 }
 .legacy .gateway-model-chips {
@@ -1094,15 +1114,15 @@
 .legacy .gateway-model-chip {
   display: inline-flex;
   align-items: center;
-  border: 1px solid #cfd9ce;
+  border: 1px solid var(--edge);
   border-radius: 7px;
-  background: #fff;
+  background: var(--raised);
   overflow: hidden;
 }
 .legacy .gateway-model-chip.active {
-  border-color: #245d47;
-  background: #e7f2eb;
-  color: #1d4d39;
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--brand-text);
 }
 .legacy .gateway-model-chip .chip-select {
   border: 0;
@@ -1114,11 +1134,11 @@
 }
 .legacy .gateway-model-chip .chip-remove {
   border: 0;
-  border-left: 1px solid #e1e7df;
+  border-left: 1px solid var(--line);
   background: transparent;
   padding: 5px 6px;
   border-radius: 0;
-  color: #6e7d73;
+  color: var(--text-3);
 }
 .legacy .gateway-model-add {
   display: flex;
@@ -1140,20 +1160,20 @@
 }
 .legacy input::placeholder,
 .legacy textarea::placeholder {
-  color: #89948c;
+  color: var(--text-3);
 }
 .legacy dialog .actions {
   margin-top: 16px;
 }
 .legacy .error {
-  color: #984733;
-  background: #f8ebe6;
+  color: var(--fail);
+  background: var(--fail-bg);
   padding: 9px 12px;
   border-radius: 7px;
   margin: 10px 0;
 }
 .legacy .path {
-  background: #eef1ea;
+  background: var(--code-bg);
   padding: 9px 11px;
   display: flex;
   align-items: center;
@@ -1171,12 +1191,12 @@
   display: flex;
   gap: 10px;
   align-items: center;
-  border-bottom: 1px solid #e0e6dd;
+  border-bottom: 1px solid var(--line);
   padding: 8px 0;
   margin: 0;
 }
 .legacy .history-row input {
-  accent-color: #375f45;
+  accent-color: var(--brand);
 }
 .legacy .route-row,
 .legacy .buckets > div {
@@ -1194,7 +1214,7 @@
   font-size: 12px;
 }
 .legacy .account-identity {
-  border: 1px solid #e0e6dd;
+  border: 1px solid var(--line);
   border-radius: 10px;
   padding: 12px;
   justify-content: flex-start;
@@ -1252,15 +1272,15 @@
 }
 .legacy .email-binding summary {
   cursor: pointer;
-  color: #4a6557;
+  color: var(--text-2);
   font-size: 13px;
 }
 .legacy .email-binding[open] summary {
   margin-bottom: 12px;
 }
 .legacy .danger {
-  color: #9c3832;
-  border-color: #e0c9c4;
+  color: var(--fail);
+  border-color: var(--edge);
 }
 .legacy .email-binding form + .danger {
   margin-top: 12px;
@@ -1383,21 +1403,20 @@
 .legacy .view-tabs button {
   background: transparent;
   border-color: transparent;
-  color: #68786d;
+  color: var(--text-3);
 }
 .legacy .view-tabs .chosen {
-  color: #25573f;
-  background: #e7eee6;
+  color: var(--brand-text);
+  background: var(--brand-soft);
   font-weight: 600;
 }
 .legacy .view-tabs small {
   font-size: 11px;
-  opacity: 0.8;
 }
 .legacy .chat-search {
   gap: 6px;
-  border-bottom: 1px solid #c5d1c7;
-  color: #627567;
+  border-bottom: 1px solid var(--edge);
+  color: var(--text-3);
 }
 .legacy .chat-search input {
   background: transparent;
