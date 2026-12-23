@@ -339,7 +339,7 @@ textarea.inp{height:auto;padding:8px 10px;line-height:19px}
 .mw .modelsel{height:26px;border:1px solid var(--line);border-radius:6px;background:var(--raised);color:var(--text);font-size:12px;max-width:180px}
 .mw .drag-over{outline:2px dashed var(--brand);outline-offset:-4px}
 .mw .lrow .t{background:none}
-.mw .startup{flex:1;display:flex;align-items:center;justify-content:center;color:var(--text-3)}
+.mw .startup{flex:1;display:flex;flex-direction:column;gap:10px;padding:24px;text-align:center;align-items:center;justify-content:center;color:var(--text-3)}
 .mw .tasks-sec{margin-top:24px}
 .mw .md-table{border-collapse:collapse;margin:0 0 14px;font-size:13px}
 .mw .md-table td,.mw .md-table th{border:1px solid var(--line);padding:4px 8px;text-align:left}
@@ -354,3 +354,10 @@ textarea.inp{height:auto;padding:8px 10px;line-height:19px}
 /* Legacy dialogs (account settings, gateways, plugins, history import) keep their own layout and take the design's colours. */
 .mw dialog{background:var(--raised);color:var(--text);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow)}
 .mw dialog::backdrop{background:rgba(10,14,12,.36)}
+.btn,.tab,.ib,.nextbtn{transition:transform .15s ease-out,background-color .15s}
+.btn:active:not([disabled]):not(.dis),.tab:active,.ib:active,.nextbtn:active{transform:scale(.97)}
+.crow:active,.frow:active,.prow:active{background:var(--line)}
+.crow.sel:active,.frow.sel:active{background:var(--brand-soft)}
+.reduce :is(.btn,.tab,.ib,.nextbtn):active{transform:none!important}
+@media (prefers-reduced-motion: reduce){.mw :is(.btn,.tab,.ib,.nextbtn):active{transform:none!important}}
+.crow,.frow,.prow,.lrow .t{-webkit-user-select:none;user-select:none}

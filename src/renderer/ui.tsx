@@ -3,8 +3,11 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { X, Command, Sparkles, Feather, Orbit, Server } from 'lucide-react';
 import type { Account, Conversation, Project, Provider, TaskState } from '../shared/types';
 import { L, when } from './i18n';
+import { coreText } from './coreText';
 export const call = workbench.call;
-export type Guard = (work: () => Promise<unknown>) => void;
+/** `key` names the action: while one with the same key is running, repeated clicks are ignored. */
+export type Guard = (work: () => Promise<unknown>, key?: string) => void;
+export type Say = (text: string, options?: { action?: () => void; label?: string; error?: boolean }) => void;
 export const time = (n: number | null, full = false) => (n ? when(n, full) : L('待观测', 'Not observed'));
 
 export const status = (): Record<Account['state'], string> => ({
@@ -237,5 +240,7 @@ export function trapTab(e: React.KeyboardEvent, box: HTMLElement) {
     first.focus();
   }
 }
-export const errorText = (e: unknown) =>
+/** The error as the core wrote it. Classify errors on this; errorText changes with the language. */
+export const rawError = (e: unknown) =>
   String(e instanceof Error ? e.message : e).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
+export const errorText = (e: unknown) => coreText(rawError(e));

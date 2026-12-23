@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { Account, AttachmentItem, Change, Entry, Permission, Task, TaskDetail } from '../shared/types';
 import { L, when } from './i18n';
-import { call, Chip, PM, stateLabel, type Guard, type Tone } from './ui';
+import { eventText } from './coreText';
+import { call, Chip, errorText, PM, stateLabel, type Guard, type Tone } from './ui';
 import { AttachmentPickerButton, ComposerAttachmentStrip, MessageAttachments, useAttachmentDropZone } from './attachments';
 
 const toneOf = (s: Task['state']): Tone =>
@@ -88,7 +89,7 @@ export function TaskView({
       () =>
         void call<TaskDetail>({ type: 'task.detail', taskId: task.id }).then(
           (d) => valid && (setDetail(d), setLoadError('')),
-          (e) => valid && setLoadError(String(e)),
+          (e) => valid && setLoadError(errorText(e)),
         ),
       task.state === 'running' ? 120 : 0,
     );
@@ -121,12 +122,12 @@ export function TaskView({
       setFeedback('');
       setAttachments([]);
       setChangesOpen(false);
-    });
+    }, 'task:' + task.id);
   const handback = (complete: boolean) =>
     guard(async () => {
       await call({ type: 'task.desktopReturn', taskId: task.id, text: feedback, complete });
       setFeedback('');
-    });
+    }, 'task:' + task.id);
   const lastRun = detail?.runs[detail.runs.length - 1];
   const worker = lastRun ? accounts.find((a) => a.id === lastRun.accountId) : undefined;
   const checks = task.acceptance
@@ -146,17 +147,17 @@ export function TaskView({
           {L('返回对话', 'Back to chat')}
         </button>
         {(task.state === 'running' || task.state === 'waiting') && (
-          <button className="btn btn-s sm" onClick={() => guard(() => call({ type: 'task.pause', taskId: task.id }))}>
+          <button className="btn btn-s sm" onClick={() => guard(() => call({ type: 'task.pause', taskId: task.id }), 'task:' + task.id)}>
             {L('暂停任务', 'Pause task')}
           </button>
         )}
         {(task.state === 'paused' || task.state === 'draft') && (
-          <button className="btn btn-p sm" onClick={() => guard(() => call({ type: 'task.start', taskId: task.id }))}>
+          <button className="btn btn-p sm" onClick={() => guard(() => call({ type: 'task.start', taskId: task.id }), 'task:' + task.id)}>
             {task.state === 'draft' ? L('开始任务', 'Start task') : L('恢复任务', 'Resume task')}
           </button>
         )}
         {['draft', 'paused', 'waiting'].includes(task.state) && desktop && (
-          <button className="btn btn-g sm" onClick={() => guard(() => call({ type: 'task.desktop', taskId: task.id, accountId: desktop.id }))}>
+          <button className="btn btn-g sm" onClick={() => guard(() => call({ type: 'task.desktop', taskId: task.id, accountId: desktop.id }), 'task:' + task.id)}>
             {L('交给 Claude Desktop', 'Hand to Claude Desktop')}
           </button>
         )}
@@ -188,10 +189,10 @@ export function TaskView({
                     {p.description}
                   </pre>
                   <div className="actions">
-                    <button className="btn btn-p sm" onClick={() => guard(() => call({ type: 'approval', id: p.id, allow: true }))}>
+                    <button className="btn btn-p sm" onClick={() => guard(() => call({ type: 'approval', id: p.id, allow: true }), 'approval:' + p.id)}>
                       {L('允许一次', 'Allow once')}
                     </button>
-                    <button className="btn btn-s sm" onClick={() => guard(() => call({ type: 'approval', id: p.id, allow: false }))}>
+                    <button className="btn btn-s sm" onClick={() => guard(() => call({ type: 'approval', id: p.id, allow: false }), 'approval:' + p.id)}>
                       {L('拒绝', 'Deny')}
                     </button>
                   </div>
@@ -325,14 +326,14 @@ export function TaskView({
                   ) : (
                     <>
                       <div className="actions">
-                        <button className="btn btn-p" onClick={() => guard(() => call({ type: 'task.accept', taskId: task.id }))}>
+                        <button className="btn btn-p" onClick={() => guard(() => call({ type: 'task.accept', taskId: task.id }), 'task:' + task.id)}>
                           {L('接受交付', 'Accept delivery')}
                         </button>
                         <button className="btn btn-s" onClick={() => setChangesOpen(true)}>
                           {L('要求修改', 'Request changes')}
                         </button>
                         {desktop && (
-                          <button className="btn btn-g" onClick={() => guard(() => call({ type: 'task.desktop', taskId: task.id, accountId: desktop.id }))}>
+                          <button className="btn btn-g" onClick={() => guard(() => call({ type: 'task.desktop', taskId: task.id, accountId: desktop.id }), 'task:' + task.id)}>
                             {L('请 Claude Desktop 再审一遍', 'Ask Claude Desktop for a second review')}
                           </button>
                         )}
@@ -400,7 +401,8 @@ export function TaskView({
               {detail?.events.map((e) => {
                 const run = detail.runs.find((x) => x.id === e.runId);
                 const acct = accounts.find((a) => a.id === run?.accountId);
-                const long = e.text.length > 280;
+                const text = eventText(e);
+                const long = text.length > 280;
                 return (
                   <div className={'tle' + (e.kind === 'handoff' || e.kind === 'review' ? ' big' : '')} role="listitem" key={e.id}>
                     <span className="dot">
@@ -417,12 +419,12 @@ export function TaskView({
                     <MessageAttachments items={e.attachments} />
                     {long ? (
                       <details className="d">
-                        <summary>{e.text.split('\n')[0].slice(0, 120)}</summary>
-                        <div style={{ whiteSpace: 'pre-wrap' }}>{e.text}</div>
+                        <summary>{text.split('\n')[0].slice(0, 120)}</summary>
+                        <div style={{ whiteSpace: 'pre-wrap' }}>{text}</div>
                       </details>
                     ) : (
                       <div className="d" style={{ whiteSpace: 'pre-wrap' }}>
-                        {e.text}
+                        {text}
                       </div>
                     )}
                   </div>
