@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Conversation, Project, Task } from '../shared/types';
 import { L, when } from './i18n';
-import { call, Chip, PM, PROV, pathHint, stateLabel, type Guard, type Tone } from './ui';
+import { call, Chip, PM, PROV, pathHint, stateLabel, type Guard, type Say, type Tone } from './ui';
 import { mod, copyText } from './native';
 
 type Src = Conversation['source'];
@@ -38,7 +38,7 @@ export function ProjectView({
   menu: (c: Conversation, x: number, y: number) => void;
   renaming: string | null;
   setRenaming: (id: string | null) => void;
-  say: (text: string, action?: () => void, label?: string) => void;
+  say: Say;
 }) {
   const [query, setQuery] = useState('');
   const [archived, setArchived] = useState(false);

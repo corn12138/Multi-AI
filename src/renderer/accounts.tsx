@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import type { Account, DesktopUsageOption, Project } from '../shared/types';
 import { L, when, windowName } from './i18n';
-import { call, Chip, Dialog, errorText, PM, PROV, status, type Guard, type Tone } from './ui';
+import { coreText } from './coreText';
+import { call, Chip, Dialog, errorText, PM, PROV, status, type Guard, type Say, type Tone } from './ui';
 import { checkLine, reading, resetText } from './model';
 
 const LOW = 15;
@@ -31,6 +32,7 @@ export function AccountsView({
   accounts,
   projects,
   guard,
+  say,
   contentWidth,
   advanced,
   add,
@@ -38,6 +40,7 @@ export function AccountsView({
   accounts: Account[];
   projects: Project[];
   guard: Guard;
+  say: Say;
   contentWidth: number;
   advanced: (id: string) => void;
   add: () => void;
@@ -409,7 +412,10 @@ export function AccountsView({
                 onClick={() => {
                   const id = removing.id;
                   setRemoving(null);
-                  guard(() => call({ type: 'account.remove', accountId: id }));
+                  guard(async () => {
+                    const warning = await call<string>({ type: 'account.remove', accountId: id });
+                    if (warning) say(coreText(warning), { error: true });
+                  });
                 }}
               >
                 {L('移除账号', 'Remove account')}

@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { Account, Conversation, Project, SearchHit, Snapshot, Task } from '../shared/types';
 import { L, useLang, when, clock, windowName } from './i18n';
-import { call, Chip, Dialog, PM, PROV, errorText, pathHint, projectTile, stateLabel, trapTab, type Guard, type Tone } from './ui';
+import { call, Chip, Dialog, PM, PROV, errorText, pathHint, projectTile, stateLabel, trapTab, type Guard, type Say, type Tone } from './ui';
 import { units, excerpt } from './blocks';
 import { hasDraft, primary, reading, responder } from './model';
 import { ChatView, type ChatMeta, type ChatTarget } from './chat';
@@ -12,6 +12,7 @@ import { ProjectView } from './project';
 import { SettingsView, type Theme } from './settings';
 import { TaskView } from './task';
 import { PluginsView } from './plugins';
+import { localize } from './coreText';
 import { UpdatePopover, useUpdates } from './updates';
 import { AccountForm, AddAccount, HistoryForm, NewTask } from './forms';
 import { hideWindow, mod, on, onFocusChange, platform, quitApp, trayStatus } from './native';
@@ -37,14 +38,14 @@ const readPage = (): Page => {
 };
 
 function App() {
-  useLang();
-  const [data, setData] = useState<Snapshot | null>(null),
+  const lang = useLang();
+  const [raw, setData] = useState<Snapshot | null>(null),
     [tick, setTick] = useState(0),
     [page, setPage] = useState<Page>(readPage),
     [target, setTarget] = useState<ChatTarget>(null),
     [pop, setPop] = useState<Pop>(null),
     [dlg, setDlg] = useState<Dlg>(null),
-    [toast, setToast] = useState<{ text: string; action?: () => void; label?: string } | null>(null),
+    [toast, setToast] = useState<{ text: string; action?: () => void; label?: string; error?: boolean } | null>(null),
     [width, setWidth] = useState(window.innerWidth),
     [theme, setThemeState] = useState<Theme>(() => (localStorage.getItem('multi-ai.theme') as Theme) || 'system'),
     [systemDark, setSystemDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches),
@@ -68,33 +69,39 @@ function App() {
     [inactive, setInactive] = useState(false),
     [pickerCancelled, setPickerCancelled] = useState(false),
     [meta, setMeta] = useState<ChatMeta | null>(null),
-    [updOpen, setUpdOpen] = useState(false);
+    [updOpen, setUpdOpen] = useState(false),
+    [openError, setOpenError] = useState('');
+  // Core-written sentences follow the interface language, including ones saved before a switch.
+  const data = useMemo(() => raw && localize(raw), [raw, lang]);
   const revision = useRef(0),
     searchEl = useRef<HTMLInputElement>(null),
     lastFocus = useRef<HTMLElement | null>(null),
-    toastTimer = useRef(0);
+    toastTimer = useRef(0),
+    inFlight = useRef(new Set<string>());
   const updates = useUpdates();
 
-  const say = useCallback((text: string, action?: () => void, label?: string) => {
-    setToast({ text, action, label });
+  const say: Say = useCallback((text, options = {}) => {
+    setToast({ text, ...options });
     clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 4200);
+    // Errors and undo need time to read and act on.
+    toastTimer.current = window.setTimeout(() => setToast(null), options.error || options.action ? 10000 : 4200);
   }, []);
   const reload = useCallback(async () => {
     const version = ++revision.current;
     const s = await call<Snapshot>({ type: 'state' });
     if (version !== revision.current) return;
     setData(s);
+    setOpenError('');
     setTick((n) => n + 1);
   }, []);
   useEffect(() => {
-    void reload().catch((e) => say(errorText(e)));
+    void reload().catch(reloadFailed);
     let timer: number | undefined;
     const off = workbench.subscribe(() => {
       if (timer !== undefined) return;
       timer = window.setTimeout(() => {
         timer = undefined;
-        void reload().catch((e) => say(errorText(e)));
+        void reload().catch(reloadFailed);
       }, 65);
     });
     return () => {
@@ -102,15 +109,25 @@ function App() {
       off();
     };
   }, [reload, say]);
-  const guard: Guard = (fn) =>
+  // Before the first snapshot there is no window to show a toast in, so the opening screen shows it.
+  const reloadFailed = (e: unknown) => {
+    setOpenError(errorText(e));
+    say(errorText(e), { error: true });
+  };
+  const guard: Guard = (fn, key) => {
+    if (key && inFlight.current.has(key)) return;
+    if (key) inFlight.current.add(key);
     void (async () => {
       try {
         await fn();
         await reload();
       } catch (e) {
-        say(errorText(e));
+        say(errorText(e), { error: true });
+      } finally {
+        if (key) inFlight.current.delete(key);
       }
     })();
+  };
 
   // ---------- environment ----------
   useEffect(() => {
@@ -187,7 +204,7 @@ function App() {
       if (before.has(id) && p)
         say(L(p.name + '（' + pathHint(p.path) + '）已经打开，正在显示。', p.name + ' (' + pathHint(p.path) + ') is already open. Showing it.'));
       go({ view: 'project', project: id });
-    });
+    }, 'open-folder');
   const newChat = (projectId: string) =>
     guard(async () => {
       const id = await call<string>({ type: 'chat.create', projectId });
@@ -195,7 +212,7 @@ function App() {
       const p = data?.projects.find((x) => x.id === projectId);
       go({ view: 'chat', project: projectId, chat: id });
       if (p) say(L('已在 ' + p.name + ' 新建对话', 'New chat in ' + p.name + ' · ' + pathHint(p.path)));
-    });
+    }, 'new-chat');
 
   // ---------- derived ----------
   const project = data?.projects.find((p) => p.id === page.project) || null;
@@ -410,7 +427,24 @@ function App() {
   if (!data)
     return (
       <div className={'mw pf-' + platform + (dark ? ' dark' : '')}>
-        <div className="startup">Multi-AI · {L('正在打开工作台…', 'Opening the workbench…')}</div>
+        {openError ? (
+          <div className="startup" role="alert">
+            <b>{L('工作台没能打开', "The workbench couldn't open")}</b>
+            <span>{openError}</span>
+            <span>{L('你的项目和对话仍保存在本机。', 'Your projects and chats are still saved on this computer.')}</span>
+            <button
+              className="btn btn-p"
+              onClick={() => {
+                setOpenError('');
+                void reload().catch(reloadFailed);
+              }}
+            >
+              {L('重试', 'Try again')}
+            </button>
+          </div>
+        ) : (
+          <div className="startup" role="status">Multi-AI · {L('正在打开工作台…', 'Opening the workbench…')}</div>
+        )}
       </div>
     );
 
@@ -1078,6 +1112,7 @@ function App() {
             )}
             {view === 'accounts' && (
               <AccountsView
+                say={say}
                 accounts={data.accounts}
                 projects={data.projects}
                 guard={guard}
@@ -1191,11 +1226,26 @@ function App() {
               setRenaming(ctx.chat.id);
             }}
             pin={() => guard(() => call({ type: 'chat.pin', chatId: ctx.chat.id, value: !ctx.chat.pinned }))}
-            archive={() => guard(() => call({ type: 'chat.archive', chatId: ctx.chat.id, value: !ctx.chat.archived }))}
+            archive={() => {
+              const { id, archived } = ctx.chat;
+              const set = (value: boolean) => call({ type: 'chat.archive', chatId: id, value });
+              guard(async () => {
+                await set(!archived);
+                if (archived) say(L('对话已恢复', 'Chat restored'));
+                else
+                  say(L('对话已归档', 'Chat archived'), {
+                    label: L('撤销', 'Undo'),
+                    action: () => {
+                      setToast(null);
+                      guard(() => set(false), 'archive:' + id);
+                    },
+                  });
+              }, 'archive:' + id);
+            }}
           />
         )}
         {toast && (
-          <div className="toast" role="status">
+          <div className="toast" role={toast.error ? 'alert' : 'status'}>
             <span>{toast.text}</span>
             {toast.action && <button onClick={toast.action}>{toast.label}</button>}
             <button aria-label={L('关闭提示', 'Dismiss')} onClick={() => setToast(null)} style={{ textDecoration: 'none' }}>
@@ -1315,6 +1365,7 @@ function App() {
               presets={data.presets || []}
               close={() => setPop(null)}
               onChange={() => void reload()}
+              say={say}
               onSelectAccount={async (id) => {
                 await reload();
                 setPop({ type: 'account', id });

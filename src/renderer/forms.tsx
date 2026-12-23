@@ -29,7 +29,8 @@ import type {
 } from '../shared/types';
 import { wireProtocolLabels } from '../shared/types';
 import { L, windowName } from './i18n';
-import { PROV, call, Modal, Empty, time, accountStatus, AccountBadge, Mark, type Guard } from './ui';
+import { coreText } from './coreText';
+import { PROV, call, Modal, Empty, time, accountStatus, AccountBadge, Mark, type Guard, type Say } from './ui';
 import {
   AttachmentPickerButton,
   ComposerAttachmentStrip,
@@ -40,7 +41,7 @@ const officialProviders: Provider[] = ['codex', 'claude', 'gemini', 'deepseek'];
 const wireProtocols: WireProtocol[] = ['openai-chat', 'openai-responses', 'anthropic', 'gemini'];
 
 function message(e: unknown) {
-  return String(e instanceof Error ? e.message : e).replace(
+  return coreText(String(e instanceof Error ? e.message : e)).replace(
     /^Error invoking remote method '[^']+': (?:Error: )?/,
     '',
   );
@@ -1204,6 +1205,7 @@ export function AccountForm({
   close,
   onChange,
   onSelectAccount,
+  say,
   projectCount,
 }: {
   account: Account;
@@ -1211,6 +1213,7 @@ export function AccountForm({
   close: () => void;
   onChange: () => void;
   onSelectAccount?: (id: string) => Promise<void>;
+  say: Say;
   projectCount: number;
 }) {
   const [id, setId] = useState(a.identity),
@@ -1849,7 +1852,7 @@ export function AccountForm({
                     const warning = await call<string>({ type: 'account.remove', accountId: a.id });
                     onChange();
                     close();
-                    if (warning) window.alert(warning);
+                    if (warning) say(coreText(warning), { error: true });
                   })
                 }
               >

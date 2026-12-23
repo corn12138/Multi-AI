@@ -12,8 +12,9 @@ import type {
   SlashSuggestion,
 } from '../shared/types';
 import { L, clock, when, plural } from './i18n';
-import { call, Chip, PM, PROV, errorText, stateLabel, type Guard, type Tone } from './ui';
+import { call, Chip, PM, PROV, errorText, rawError, stateLabel, type Guard, type Say, type Tone } from './ui';
 import { Prose, Terminal, userText } from './blocks';
+import { coreText } from './coreText';
 import { draftKey, responder, type Responder } from './model';
 import { mod } from './native';
 import {
@@ -113,7 +114,7 @@ export function ChatView({
   openSettings: () => void;
   onMeta: (m: ChatMeta) => void;
   offline: boolean;
-  say: (text: string) => void;
+  say: Say;
 }) {
   const dKey = draftKey(chat.id);
   const [draft, setDraft] = useState<Draft>(() => readDraft(dKey)),
@@ -352,12 +353,12 @@ export function ChatView({
     } catch (e) {
       const msg = errorText(e);
       if (!navigator.onLine) savePending({ ...p, status: 'queued' });
-      else if (/连接|调度器|connection|closed|timeout/i.test(msg)) savePending({ ...p, status: 'unknown' });
+      else if (/连接|调度器|connection|closed|timeout/i.test(rawError(e))) savePending({ ...p, status: 'unknown' });
       else {
         // The core refused it outright: nothing was sent, so the text goes back to the draft.
         savePending(null);
         write(freshDraft(p.text, p.attachmentIds || []));
-        say(msg);
+        say(msg, { error: true });
       }
     } finally {
       lock.current = false;
@@ -672,7 +673,7 @@ export function ChatView({
                   {open && (
                     <div className="hpanel">
                       <div>
-                        <b>{L('原因。', 'Why.')}</b> {m.text}
+                        <b>{L('原因。', 'Why.')}</b> {coreText(m.text)}
                       </div>
                       <div>
                         <b>{m.account}.</b>{' '}
